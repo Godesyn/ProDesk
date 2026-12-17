@@ -14,7 +14,7 @@ import {
   TrendingUp,
   Users,
   Wallet,
-} from 'lucide-react';
+} from '../../components/icons';
 import { toast } from 'sonner';
 import { useTRPC, apiUrl } from '../../lib/trpc';
 import { toastError } from '../../lib/errors';

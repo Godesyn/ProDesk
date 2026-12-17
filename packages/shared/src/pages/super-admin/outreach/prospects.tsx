@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Search } from 'lucide-react';
+import { Search } from '../../../components/icons';
 import { useTRPC } from '../../../lib/trpc';
 import { getErrorMessage, toastError } from '../../../lib/errors';
 import { cn } from '../../../lib/utils';

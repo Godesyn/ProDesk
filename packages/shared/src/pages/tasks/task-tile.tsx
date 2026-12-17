@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Bot, Users, Lock } from 'lucide-react';
+import { Bot, Users, Lock } from '../../components/icons';
 import {
   DropdownMenu,
   DropdownMenuTrigger,

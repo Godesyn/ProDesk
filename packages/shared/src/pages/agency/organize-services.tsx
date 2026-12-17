@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { GripVertical, Plus, Pencil, Trash2, Check, X, Heading, ChevronDown, ChevronRight } from 'lucide-react';
+import { GripVertical, Plus, Pencil, Trash2, Check, X, Heading, ChevronDown, ChevronRight } from '../../components/icons';
 import { toast } from 'sonner';
 import { toastError } from '../../lib/errors';
 import { useTRPC } from '../../lib/trpc';

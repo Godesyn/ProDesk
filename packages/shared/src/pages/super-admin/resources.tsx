@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Library, Link2, Upload, Check, X, Trash2, ExternalLink } from 'lucide-react';
+import { Library, Link2, Upload, Check, X, Trash2, ExternalLink } from '../../components/icons';
 import { toast } from 'sonner';
 import { toastError } from '../../lib/errors';
 import { useTRPC } from '../../lib/trpc';

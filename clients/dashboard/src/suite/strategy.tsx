@@ -44,7 +44,7 @@ import {
   Wand2,
   StickyNote,
   Brain,
-} from 'lucide-react';
+} from '@shared/components/icons';
 import { Icon } from './icons';
 import { BrandMark } from './ui';
 import type { Brand } from './data';

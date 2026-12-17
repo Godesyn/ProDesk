@@ -4,7 +4,7 @@ import {
   Info, Share2, Settings, Folder, BookOpen, CreditCard, ListTodo, LayoutTemplate, Briefcase,
   Bot, Sparkles, Link2, Star, Bell, LifeBuoy, ThumbsDown, FlaskConical, Send,
   type LucideIcon,
-} from 'lucide-react';
+} from '../icons';
 
 export type UserRole =
   | 'brandOwner' | 'agencyOwner' | 'individualContractor'

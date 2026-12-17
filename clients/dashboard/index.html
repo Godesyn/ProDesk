@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/png" href="/favicon.png" />
-    <title>Dashboard — Prodesk</title>
+    <title>ProDesk</title>
 
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -13,11 +13,15 @@
       rel="stylesheet"
     />
   </head>
-  <body style="margin: 0; background-color: #0a0a09">
+  <body style="margin: 0; background-color: #fff">
     <div id="root">
-      <!-- Minimal loader while JS boots -->
-      <div style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#0a0a09;color:#666;font-family:sans-serif;font-size:14px;">
-        Loading…
+      <!-- Shown while JS boots; the same mark as DeskLoading, so it doesn't jump -->
+      <div style="position:fixed;inset:0;display:grid;place-items:center;background:#fff;color:#0a0a0a">
+        <svg viewBox="324 271 185 151" height="36" fill="currentColor" role="img" aria-label="Loading">
+          <path d="M375.5 272.3H469.5C490 272.3 505 288.5 508 310.7H378C368.5 310.7 360.5 313.3 355.8 318L369.8 276.3Q371.2 272.3 375.5 272.3Z" />
+          <path d="M361.2 324.6H478C492 324.6 503 320 508 312.3C509.5 340.5 492 363 463 363H362C352.5 363 344.2 365.7 339.4 370.4L353.2 330.2Q355 324.6 361.2 324.6Z" />
+          <path d="M341.6 377.8H418.6Q422.4 377.8 421 381.5L407.3 417.2Q406.1 420.3 402.8 420.3H327.5Q323.7 420.3 325 416.6L337.7 380.7Q338.7 377.8 341.6 377.8Z" />
+        </svg>
       </div>
     </div>
     <script type="module" src="/src/main.tsx"></script>

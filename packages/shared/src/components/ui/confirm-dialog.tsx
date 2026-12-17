@@ -27,6 +27,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
   const [opts, setOpts] = useState<ConfirmOptions | null>(null);
   const [pending, setPending] = useState(false);
   const resolver = useRef<((value: boolean) => void) | null>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
 
   const confirm = useCallback<ConfirmFn>((o) => {
     setOpts(o);
@@ -47,14 +48,36 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
     <ConfirmContext.Provider value={confirm}>
       {children}
       <Dialog open={pending} onOpenChange={(open) => { if (!open) settle(false); }}>
-        <DialogContent className="max-w-md">
+        <DialogContent
+          className="max-w-md"
+          onOpenAutoFocus={(e) => {
+            // The safe choice takes the cursor, so Enter never deletes by accident.
+            e.preventDefault();
+            const box = e.currentTarget as HTMLElement;
+            cancel.current?.focus();
+            // A menu that opened this hands focus back to its own button as it closes.
+            setTimeout(() => {
+              if (!box.contains(document.activeElement)) cancel.current?.focus();
+            });
+          }}
+        >
           <DialogHeader>
             <DialogTitle>{opts?.title}</DialogTitle>
             {opts?.description && <DialogDescription>{opts.description}</DialogDescription>}
           </DialogHeader>
           <DialogFooter>
-            <Button variant="ghost" onClick={() => settle(false)}>{opts?.cancelLabel ?? 'Cancel'}</Button>
-            <Button variant={opts?.destructive ? 'danger' : 'accent'} onClick={() => settle(true)}>
+            <Button ref={cancel} variant="ghost" onClick={() => settle(false)}>
+              {opts?.cancelLabel ?? 'Cancel'}
+            </Button>
+            <Button
+              variant={opts?.destructive ? 'danger' : 'accent'}
+              className={
+                opts?.destructive
+                  ? undefined
+                  : 'bg-[var(--app,var(--color-accent))] hover:bg-[var(--app-dark,var(--color-accent-hover))]'
+              }
+              onClick={() => settle(true)}
+            >
               {opts?.confirmLabel ?? 'Confirm'}
             </Button>
           </DialogFooter>

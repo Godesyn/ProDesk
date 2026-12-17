@@ -7,7 +7,7 @@
  * whichever the caller holds. No auth here: the caller gates first (tRPC via
  * assertBrandAccess / requireBrandKitRead, the tool via the brand-bound ctx).
  */
-import { and, count, eq, type SQL } from 'drizzle-orm';
+import { and, count, eq, getTableColumns, type SQL } from 'drizzle-orm';
 import type { DB } from '../../db/index.js';
 import { signatureAnalyticsEvents, signatureMembers } from '../../db/schema.js';
 
@@ -24,8 +24,10 @@ export async function listSignatureMembers(
   if (opts.signatureBrandId) filters.push(eq(signatureMembers.signatureBrandId, opts.signatureBrandId));
   if (opts.brandId) filters.push(eq(signatureMembers.brandId, opts.brandId));
   if (!opts.includeInactive) filters.push(eq(signatureMembers.isActive, true));
+  // The install key opens someone's own page without a login, so it stays on the server.
+  const { installKey: _secret, ...columns } = getTableColumns(signatureMembers);
   const q = db
-    .select()
+    .select(columns)
     .from(signatureMembers)
     .where(and(...filters))
     .orderBy(signatureMembers.fullName)

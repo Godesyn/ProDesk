@@ -15,7 +15,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { MapPin, Loader2 } from 'lucide-react';
+import { MapPin, Loader2 } from '../icons';
 import { useTRPC } from '../../lib/trpc';
 
 export interface PlacePick {

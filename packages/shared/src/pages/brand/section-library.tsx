@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Star, FileText, Check } from 'lucide-react';
+import { Star, FileText, Check } from '../../components/icons';
 import { toast } from 'sonner';
 import { toastError } from '../../lib/errors';
 import { useTRPC } from '../../lib/trpc';

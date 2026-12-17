@@ -27,11 +27,13 @@ import { mediaRouter } from '../routers/media.js';
 import { billingRouter } from '../routers/billing.js';
 import { featureSubscriptionsRouter } from '../routers/featureSubscriptions.js';
 import { shortLinksRouter } from '../routers/shortLinks.js';
+import { addeyRouter } from '../routers/addey.js';
 import { linkCampaignsRouter } from '../routers/linkCampaigns.js';
 import { placesRouter } from '../routers/places.js';
 import { reviewsRouter } from '../routers/reviews.js';
 import { paymentsNamespaceRouter } from '../routers/payments/index.js';
 import { signaturesRouter } from '../routers/signatures.js';
+import { sigkittRouter } from '../routers/sigkitt/index.js';
 import { jobsRouter } from '../routers/jobs.js';
 import { websitesRouter } from '../routers/websites.js';
 import { designRouter } from '../routers/design.js';
@@ -39,6 +41,8 @@ import { logoRouter } from '../routers/logo.js';
 import { supportRouter } from '../routers/support.js';
 import { betaRouter } from '../routers/beta.js';
 import { outreachRouter } from '../routers/outreach.js';
+import { marketingRouter } from '../routers/marketing.js';
+import { deskRouter } from '../routers/desk.js';
 
 export const appRouter = router({
   auth: authRouter,
@@ -69,6 +73,7 @@ export const appRouter = router({
   billing: billingRouter,
   featureSubscriptions: featureSubscriptionsRouter,
   shortLinks: shortLinksRouter,
+  addey: addeyRouter,
   linkCampaigns: linkCampaignsRouter,
   places: placesRouter,
   reviews: reviewsRouter,
@@ -78,6 +83,8 @@ export const appRouter = router({
   // Signatures (SIGKITT) email-signature builder — migrated from the Manus
   // "email-signature-builder" export; brand-scoped (see routers/signatures.ts).
   signatures: signaturesRouter,
+  // The SigKitt app's own screens. The namespace above stays for what other apps use.
+  sigkitt: sigkittRouter,
   // Satellite-tool scaffolds — one namespace per new frontend (clients/jobs,
   // websites, design, logo). Starter routers with an `overview` endpoint and no
   // data model yet; jobs = multi-role, design = user-level, websites/logo =
@@ -92,6 +99,10 @@ export const appRouter = router({
   // Our OWN outbound cold email, run through Smartlead. Super-admin only and
   // ProDesk only — agency infrastructure, not a tenant-facing feature.
   outreach: outreachRouter,
+  // The signed-out ProDesk landing page: live prices + email capture.
+  marketing: marketingRouter,
+  // The ProDesk home (signed in): numbers, set-up steps, Records, search.
+  desk: deskRouter,
 });
 
 export type AppRouter = typeof appRouter;

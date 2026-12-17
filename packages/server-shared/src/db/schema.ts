@@ -9,6 +9,7 @@ import {
   integer,
   doublePrecision,
   numeric,
+  date,
   timestamp,
   jsonb,
   primaryKey,
@@ -18,6 +19,10 @@ import {
 } from 'drizzle-orm/pg-core';
 import { relations, sql } from 'drizzle-orm';
 import type { GeoJsonArea } from '../lib/geojson.js';
+import type { DeskApp } from '../modules/desk/apps.js';
+import type { DeskRecordApp } from '../modules/desk/records.js';
+import type { DesignUndo, SignatureContent } from '../modules/signatures/content.js';
+import type { QrConfig } from '../modules/short-links/qr-config.js';
 
 /* ──────────────────────────────────────────────────────────────────────────
  * Column helpers
@@ -631,13 +636,7 @@ export const brands = pgTable(
     logoUrls: text('logo_urls').array(),
     // Per-brand default QR design, seeded onto new short links (Links & QR
     // Settings → Default QR design). Same shape as shortLinks.qrConfig.
-    defaultLinkQrConfig: jsonb('default_link_qr_config').$type<{
-      logoUrl?: string;
-      foregroundColor?: string;
-      backgroundColor?: string;
-      cornerStyle?: 'square' | 'rounded' | 'dots' | 'dot' | 'extra-rounded';
-      dotStyle?: 'square' | 'rounded' | 'dots' | 'classy';
-    }>(),
+    defaultLinkQrConfig: jsonb('default_link_qr_config').$type<QrConfig>(),
     colors: text('colors').array(),
     typography: text('typography').array(),
     policies: jsonb('policies')
@@ -681,6 +680,10 @@ export const brands = pgTable(
     // NULL = not minted yet; the signatures app mints it on first use, so the
     // rest of the suite can keep creating brands without knowing about it.
     signatureSlug: text('signature_slug'),
+    /** Apps added from the ProDesk home. See modules/desk/apps.ts. */
+    deskApps: text('desk_apps').array().$type<DeskApp[]>().default([]).notNull(),
+    /** IANA name; schedules run on it. Null = DEFAULT_TIME_ZONE (modules/desk/time-zone.ts). */
+    timeZone: text('time_zone'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -3045,15 +3048,9 @@ export const shortLinks = pgTable(
     // Simple click counter (incremented atomically by the redirector)
     clickCount: integer('click_count').default(0).notNull(),
     // QR code customisation stored as JSON
-    qrConfig: jsonb('qr_config')
-      .$type<{
-        logoUrl?: string; // brand logo overlaid on QR center
-        foregroundColor?: string; // hex
-        backgroundColor?: string; // hex
-        cornerStyle?: 'square' | 'rounded' | 'dots' | 'dot' | 'extra-rounded';
-        dotStyle?: 'square' | 'rounded' | 'dots' | 'classy';
-      }>()
-      .default({}),
+    qrConfig: jsonb('qr_config').$type<QrConfig>().default({}),
+    /** Free-text labels for finding codes again ("Print", "Menu"). */
+    tags: text('tags').array().default([]).notNull(),
     isActive: boolean('is_active').default(true).notNull(),
     // Per-link price lock for grandfathering. When a link is switched ON we stamp
     // the URL-shortener offer price that was active THEN, and keep it for the life
@@ -3069,6 +3066,17 @@ export const shortLinks = pgTable(
       onDelete: 'set null',
     }),
     disabledAt: timestamp('disabled_at'),
+    /** When it was first switched on; kept when it's switched off again. Null =
+     *  a draft that was never live, which the 30-day clean-up leaves alone. */
+    firstLiveAt: timestamp('first_live_at', { withTimezone: true }),
+    /** The highest click milestone already announced. See modules/short-links/announce.ts. */
+    clicksMilestone: integer('clicks_milestone').default(0).notNull(),
+    /** Failed checks in a row of the page it opens; DOWN_AFTER of them = down.
+     *  See modules/short-links/health.ts. */
+    failedChecks: integer('failed_checks').default(0).notNull(),
+    failingSince: timestamp('failing_since', { withTimezone: true }),
+    /** What the last failed check said: "404 Not Found". */
+    failure: text('failure'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -3105,10 +3113,10 @@ export const shortLinksRelations = relations(shortLinks, ({ one, many }) => ({
  * here instead of its default; outside every window it falls back to the link's
  * own `destinationUrl` / `fallbackText`.
  *
- * Windows MAY overlap (nothing stops a user scheduling two promos over the same
- * day), so resolution is deterministic rather than rejected at write time: the
- * matching window with the LATEST `startsAt` wins — the most recently begun promo
- * is the most specific — tie-broken by newest `createdAt`. That single rule lives
+ * New windows may not overlap (routers/linkCampaigns.ts rejects them), but older
+ * rows can, so resolution is deterministic: the matching window with the LATEST
+ * `startsAt` wins — the most recently begun promo is the most specific —
+ * tie-broken by newest `createdAt`. That single rule lives
  * in modules/short-links/campaign-schedule.ts and is unit tested; the redirector
  * and the dashboard preview both call it so they can never disagree.
  */
@@ -3123,6 +3131,8 @@ export const linkDestinationWindows = pgTable(
     label: text('label'),
     // A window always redirects — there's no text mode here, only on the fallback.
     destinationUrl: text('destination_url').notNull(),
+    /** Its colour on the timeline (hex). Null = picked by position. */
+    color: text('color'),
     startsAt: timestamp('starts_at', { withTimezone: true }).notNull(),
     endsAt: timestamp('ends_at', { withTimezone: true }).notNull(),
     createdByUserId: uuid('created_by_user_id').references(() => users.id, {
@@ -3192,6 +3202,66 @@ export const linkEventsRelations = relations(linkEvents, ({ one }) => ({
     references: [brands.id],
   }),
 }));
+
+/** Every page a plain link has pointed to, the first one included. */
+export const linkDestinationChanges = pgTable(
+  'link_destination_changes',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    linkId: uuid('link_id')
+      .notNull()
+      .references(() => shortLinks.id, { onDelete: 'cascade' }),
+    destinationUrl: text('destination_url').notNull(),
+    actorUserId: uuid('actor_user_id').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index('link_destination_changes_link_idx').on(t.linkId, t.createdAt.desc())],
+);
+
+/** Addey work that isn't complete enough to be a code yet. Holds no address, costs nothing. */
+export const linkDrafts = pgTable(
+  'link_drafts',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    brandId: uuid('brand_id')
+      .notNull()
+      .references(() => brands.id, { onDelete: 'cascade' }),
+    kind: text('kind').$type<'link' | 'campaign' | 'bulk'>().notNull(),
+    name: text('name').notNull(),
+    /** The form as it was left; only the screen that wrote it reads it. */
+    content: jsonb('content').$type<Record<string, unknown>>().notNull(),
+    createdByUserId: uuid('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index('link_drafts_brand_idx').on(t.brandId, t.updatedAt.desc())],
+);
+
+/** Addresses of deleted codes that may be in print. See modules/short-links/slug.ts. */
+export const retiredSlugs = pgTable('retired_slugs', {
+  /** Lowercase. */
+  slug: text('slug').primaryKey(),
+  brandId: uuid('brand_id').references(() => brands.id, { onDelete: 'set null' }),
+  retiredAt: timestamp('retired_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+/** A brand's Addey settings. No row = these defaults. See modules/short-links/settings.ts. */
+export const linkSettings = pgTable('link_settings', {
+  brandId: uuid('brand_id')
+    .primaryKey()
+    .references(() => brands.id, { onDelete: 'cascade' }),
+  brandedPausedPage: boolean('branded_paused_page').default(true).notNull(),
+  /** What the paused page offers instead. Null = the brand's own. */
+  pausedWebsite: text('paused_website'),
+  pausedPhone: text('paused_phone'),
+  emailCampaignSwitch: boolean('email_campaign_switch').default(true).notNull(),
+  emailDestinationDown: boolean('email_destination_down').default(true).notNull(),
+  emailMilestones: boolean('email_milestones').default(true).notNull(),
+  emailWeeklySummary: boolean('email_weekly_summary').default(true).notNull(),
+  /** Alerts go to the owner; this adds everyone who can edit links. */
+  emailEditors: boolean('email_editors').default(false).notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
 
 /* ──────────────────────────────────────────────────────────────────────────
  * FEATURE SUBSCRIPTIONS
@@ -5916,6 +5986,12 @@ export const brandKits = pgTable(
     renderedIconUrls: text('rendered_icon_urls'),
     disclaimer: text('disclaimer'),
     defaultTemplate: text('default_template').default('classic'),
+    /** What this department's signature looks like, where that differs from the columns above. */
+    design: jsonb('design').$type<SignatureContent>(),
+    /** Anyone who installed before this still has the old look in their email app. */
+    designChangedAt: timestamp('design_changed_at', { withTimezone: true }),
+    /** What the design was before the Strategist's last change, for "Undo". */
+    undo: jsonb('undo').$type<DesignUndo>(),
     // Brand-kit voice — feeds every tool that writes copy + the AI assistant.
     voice: jsonb('voice').$type<{
       tone: string[];
@@ -5999,12 +6075,28 @@ export const signatureMembers = pgTable(
     // flips it on (recordFeatureSubscription → pendingEnableMemberId). Mirrors
     // short_links.isActive. Existing rows backfill to true.
     isActive: boolean('is_active').notNull().default(true),
+    /** Null = the brand's default department. `signatureBrandId` above is only an anchor. */
+    departmentId: uuid('department_id').references(() => brandKits.id, { onDelete: 'set null' }),
+    /** A look of their own, on top of the department's. Null = just the department's. */
+    design: jsonb('design').$type<SignatureContent>(),
+    /** The secret in their install link. Never put it in a signature: every reader would have it. */
+    installKey: uuid('install_key').defaultRandom().notNull(),
+    stepsSentAt: timestamp('steps_sent_at', { withTimezone: true }),
+    openedAt: timestamp('opened_at', { withTimezone: true }),
+    installedAt: timestamp('installed_at', { withTimezone: true }),
+    installedApp: text('installed_app'),
+    /** How many times they've been reminded since the steps were last sent. */
+    reminders: integer('reminders').default(0).notNull(),
+    /** Set while SigKitt is off the brand. An inactive seat without it is waiting for a card. */
+    pausedAt: timestamp('paused_at', { withTimezone: true }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (t) => [
     index('signature_members_sig_brand_idx').on(t.signatureBrandId),
     index('signature_members_brand_idx').on(t.brandId),
+    uniqueIndex('signature_members_install_key_unique').on(t.installKey),
+    index('signature_members_department_idx').on(t.departmentId),
   ],
 );
 export type SignatureMember = typeof signatureMembers.$inferSelect;
@@ -6033,6 +6125,11 @@ export const signatureCampaigns = pgTable(
       .default('sequential')
       .notNull(),
     rotationCounter: integer('rotation_counter').default(0).notNull(),
+    /** Null = every department. */
+    departmentIds: uuid('department_ids').array(),
+    isDraft: boolean('is_draft').default(false).notNull(),
+    /** How many times an email app has asked us for this campaign's banner. */
+    views: integer('views').default(0).notNull(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -6051,6 +6148,8 @@ export const signatureCampaignBanners = pgTable(
       .references(() => signatureCampaigns.id, { onDelete: 'cascade' }),
     imageKey: text('image_key').notNull(),
     imageUrl: text('image_url').notNull(),
+    /** Null = where the campaign goes. */
+    linkUrl: text('link_url'),
     sortOrder: integer('sort_order').default(0).notNull(),
     createdAt: createdAt(),
   },
@@ -6077,6 +6176,9 @@ export const signatureAnalyticsEvents = pgTable(
       onDelete: 'set null',
     }),
     campaignId: uuid('campaign_id').references(() => signatureCampaigns.id, {
+      onDelete: 'set null',
+    }),
+    bannerId: uuid('banner_id').references(() => signatureCampaignBanners.id, {
       onDelete: 'set null',
     }),
     eventType: signatureEventType('event_type').notNull(),
@@ -6115,6 +6217,10 @@ export const savedSignatures = pgTable(
     name: text('name').notNull(),
     // Serialised SignatureData JSON (the full builder state).
     data: text('data').notNull(),
+    /** The person it was last installed for. */
+    memberId: uuid('member_id').references(() => signatureMembers.id, { onDelete: 'set null' }),
+    /** The one its maker uses. At most one each. */
+    isLive: boolean('is_live').default(false).notNull(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -6122,6 +6228,34 @@ export const savedSignatures = pgTable(
 );
 export type SavedSignature = typeof savedSignatures.$inferSelect;
 export type InsertSavedSignature = typeof savedSignatures.$inferInsert;
+
+/** A brand's SigKitt settings. No row = these defaults. See modules/signatures/settings.ts. */
+export const signatureSettings = pgTable('signature_settings', {
+  brandId: uuid('brand_id')
+    .primaryKey()
+    .references(() => brands.id, { onDelete: 'cascade' }),
+  disclaimerOn: boolean('disclaimer_on').default(true).notNull(),
+  installReminders: boolean('install_reminders').default(true).notNull(),
+  strategistCanChange: boolean('strategist_can_change').default(true).notNull(),
+  emailCampaignLive: boolean('email_campaign_live').default(true).notNull(),
+  emailMonthlySummary: boolean('email_monthly_summary').default(true).notNull(),
+  /** When SigKitt was taken off the brand. Null = it's on. */
+  removedAt: timestamp('removed_at', { withTimezone: true }),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+/** One row per day the number of seats changed; the last change of a day wins. */
+export const signatureSeatCounts = pgTable(
+  'signature_seat_counts',
+  {
+    brandId: uuid('brand_id')
+      .notNull()
+      .references(() => brands.id, { onDelete: 'cascade' }),
+    day: date('day').notNull(),
+    seats: integer('seats').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.brandId, t.day] })],
+);
 
 export const brandKitsRelations = relations(brandKits, ({ one, many }) => ({
   brand: one(brands, {
@@ -6898,3 +7032,76 @@ export const outreachRegions = pgTable(
   ],
 );
 export type OutreachRegion = typeof outreachRegions.$inferSelect;
+
+/**
+ * The live sign-up code for an account whose email is not confirmed yet. One row
+ * per user — sending a new code replaces it. See modules/auth/email-code.ts.
+ */
+export const emailVerificationCodes = pgTable('email_verification_codes', {
+  // No FK: a code is issued before `auth.ensureUser` provisions the users row.
+  userId: uuid('user_id').primaryKey(),
+  codeHash: text('code_hash').notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  attempts: integer('attempts').default(0).notNull(),
+  sentAt: timestamp('sent_at', { withTimezone: true }).notNull(),
+  windowStartedAt: timestamp('window_started_at', { withTimezone: true }).notNull(),
+  sentInWindow: integer('sent_in_window').default(1).notNull(),
+});
+
+/** Emails left on the ProDesk landing page. See routers/marketing.ts. */
+export const marketingSignups = pgTable(
+  'marketing_signups',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    /** Lowercased on write — the unique index relies on it. */
+    email: text('email').notNull(),
+    /** 'apps' = tell me when a coming-soon app opens; 'news' = the newsletter. */
+    list: text('list').$type<'apps' | 'news'>().notNull(),
+    /** The coming-soon app they had tapped, when they had tapped one. */
+    app: text('app'),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [uniqueIndex('marketing_signups_email_list_uniq').on(t.email, t.list)],
+);
+
+/** What happened in a brand — the ProDesk "Records" feed. See modules/desk/records.ts. */
+export const deskRecords = pgTable(
+  'desk_records',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    brandId: uuid('brand_id')
+      .notNull()
+      .references(() => brands.id, { onDelete: 'cascade' }),
+    /** Which part of ProDesk it belongs to; also decides who may see it. */
+    app: text('app').$type<DeskRecordApp>().notNull(),
+    kind: text('kind').notNull(),
+    title: text('title').notNull(),
+    /** Also listed under Notifications: something is broken or waiting on a person. */
+    needsAttention: boolean('needs_attention').default(false).notNull(),
+    /** Where clicking it goes, inside the app it belongs to. */
+    path: text('path'),
+    actorUserId: uuid('actor_user_id').references(() => users.id, { onDelete: 'set null' }),
+    dedupeKey: text('dedupe_key'),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index('desk_records_brand_created_idx').on(t.brandId, t.createdAt.desc()),
+    uniqueIndex('desk_records_dedupe_uniq').on(t.brandId, t.dedupeKey),
+  ],
+);
+
+/** How far each person has read a brand's records. */
+export const deskRecordReads = pgTable(
+  'desk_record_reads',
+  {
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    brandId: uuid('brand_id')
+      .notNull()
+      .references(() => brands.id, { onDelete: 'cascade' }),
+    readAt: timestamp('read_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.brandId] })],
+);

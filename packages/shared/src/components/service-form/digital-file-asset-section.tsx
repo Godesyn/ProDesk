@@ -1,4 +1,4 @@
-import { Paperclip } from 'lucide-react';
+import { Paperclip } from '../icons';
 import { UploadButton } from '../upload-button';
 import { StorageBucket } from '../../lib/storage-buckets';
 import { InputLabel } from './section-header';

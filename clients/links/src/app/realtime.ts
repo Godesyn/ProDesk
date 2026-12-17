@@ -59,6 +59,8 @@ export function useLinksRealtime() {
         // A single link's own analytics panel on its detail screen.
         key(trpc.shortLinks.linkAnalytics),
         key(trpc.shortLinks.entitlement),
+        key(trpc.addey.overview),
+        key(trpc.addey.drafts),
         // Campaigns are short_links rows with kind='campaign', so any write here
         // can change the campaigns screens too — including the date preview,
         // whose answer depends on the campaign's fallback.
@@ -76,6 +78,7 @@ export function useLinksRealtime() {
       // Click events feed the windowed analytics (series + breakdowns), both the
       // brand-wide screen and the per-link panel.
       link_events: [
+        key(trpc.addey.overview),
         key(trpc.shortLinks.analytics),
         key(trpc.shortLinks.linkAnalytics),
       ],
@@ -83,6 +86,7 @@ export function useLinksRealtime() {
       feature_subscriptions: [
         key(trpc.featureSubscriptions.myForBrand),
         key(trpc.shortLinks.entitlement),
+        key(trpc.addey.overview),
       ],
       // Team tab + permission changes (auth.me re-derives the user's role/perms).
       staff: [key(trpc.staff.list), key(trpc.auth.me)],
@@ -90,6 +94,7 @@ export function useLinksRealtime() {
       brands: [
         key(trpc.brands.mine),
         key(trpc.shortLinks.defaultQrConfig),
+        key(trpc.addey.settings),
       ],
       // The signed-in user's own row (profile + selected brand context).
       users: [key(trpc.auth.me)],

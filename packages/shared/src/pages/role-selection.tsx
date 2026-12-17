@@ -9,7 +9,7 @@ import {
   Mail,
   Link2,
   ChevronRight,
-} from 'lucide-react';
+} from '../components/icons';
 import { useTRPC } from '../lib/trpc';
 import { useCurrentUser } from '../auth/auth-context';
 import { Button } from '../components/ui/button';

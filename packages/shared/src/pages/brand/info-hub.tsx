@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRoute, Link } from 'wouter';
-import { LayoutTemplate, Plus, Share2, Globe, Lock, ChevronDown, GripVertical, Trash2, Save, ArrowLeft, Wand2, Pencil } from 'lucide-react';
+import { LayoutTemplate, Plus, Share2, Globe, Lock, ChevronDown, GripVertical, Trash2, Save, ArrowLeft, Wand2, Pencil } from '../../components/icons';
 import { toast } from 'sonner';
 import { toastError } from '../../lib/errors';
 import { useTRPC } from '../../lib/trpc';

@@ -50,7 +50,7 @@ import {
   MoreHorizontal,
   BellOff,
   ChevronLeft,
-} from 'lucide-react';
+} from '../../components/icons';
 import { useTRPC } from '../../lib/trpc';
 import { useCurrentUser } from '../../auth/auth-context';
 import { StorageBucket } from '../../lib/storage-buckets';
@@ -63,7 +63,7 @@ import { Button } from '../../components/ui/button';
 import { Skeleton } from '../../components/ui/skeleton';
 import { Avatar, AvatarFallback, AvatarImage } from '../../components/ui/avatar';
 import { EmptyState } from '../../components/layout/empty-state';
-import { MessageSquare } from 'lucide-react';
+import { MessageSquare } from '../../components/icons';
 import { MembersDialog, type ThreadMember } from './members-dialog';
 import { AttachmentBlock } from './attachment-block';
 import { MessageActionSheet } from './message-action-sheet';
@@ -97,6 +97,8 @@ import { joinThreadChannel, sendThreadBroadcast } from './chat-channel';
 import { createCoalescer, createInvalidator } from '../../lib/coalesce';
 import { toast } from 'sonner';
 import { toastError } from '../../lib/errors';
+import { AiSignatureOptionsCard } from './signature-options-card';
+import { announceChange } from '../../lib/embed';
 import { checkoutReturnUrls } from '../../lib/url';
 import { useLocation } from 'wouter';
 import { GrowthUpsellCard } from '../../components/feature-subscriptions/growth-upsell-card';
@@ -571,6 +573,7 @@ function AiActionCard({ action, onReject, brandId, outcome, onConfirmed, savedEd
     action.kind === 'save_embed_style' || action.kind === 'save_embed_collection' ||
     action.kind === 'add_signature_members' || action.kind === 'update_signature_member' ||
     action.kind === 'update_signature_settings' || action.kind === 'create_signature_campaign' ||
+    action.kind === 'send_signature_steps' ||
     action.kind === 'create_support_ticket' || action.kind === 'create_brand' ||
     action.kind === 'send_chat_message' || action.kind === 'create_chat_group' ||
     action.kind === 'update_chat_members' || action.kind === 'rename_chat_group' ||
@@ -578,6 +581,9 @@ function AiActionCard({ action, onReject, brandId, outcome, onConfirmed, savedEd
     action.kind === 'update_chat_conversation'
   ) {
     return <AiGenericExecuteCard action={action} onReject={onReject} brandId={brandId} outcome={outcome} onConfirmed={onConfirmed} threadId={threadId} regen={regen} />;
+  }
+  if (action.kind === 'apply_signature_design') {
+    return <AiSignatureOptionsCard action={action} onReject={onReject} brandId={brandId} outcome={outcome} onConfirmed={onConfirmed} />;
   }
   return <AiDraftCard action={action} onReject={onReject} outcome={outcome} threadId={threadId} regen={regen} />;
 }
@@ -698,11 +704,15 @@ function getViewTarget(action: AiPendingAction): { host: string | undefined; pat
       return p.mode === 'update' && str('collectionId')
         ? { host: PRODESK_ORIGINS.reviews, path: `/collections/${str('collectionId')}` }
         : { host: PRODESK_ORIGINS.reviews, path: '/embed' };
-    // Signatures entities live on the members (/brands) and campaigns screens.
+    // SigKitt: people on Team, designs on Departments.
     case 'add_signature_members':
     case 'update_signature_member':
+    case 'send_signature_steps':
+      return { host: PRODESK_ORIGINS.signatures, path: '/team' };
     case 'update_signature_settings':
-      return { host: PRODESK_ORIGINS.signatures, path: '/brands' };
+      return { host: PRODESK_ORIGINS.signatures, path: '/departments' };
+    case 'apply_signature_design':
+      return { host: PRODESK_ORIGINS.signatures, path: str('departmentId') ? `/departments/${str('departmentId')}` : '/departments' };
     case 'create_signature_campaign':
       return { host: PRODESK_ORIGINS.signatures, path: '/campaigns' };
     // The chat lives in the dashboard client, whose Support screen owns tickets.
@@ -1422,10 +1432,13 @@ function AiGenericExecuteCard({ action, onReject, brandId, outcome, onConfirmed,
   const updateCollection = useMutation(trpc.reviews.collections.update.mutationOptions());
   const inviteStaff = useMutation(trpc.staff.invite.mutationOptions());
   const updateBrand = useMutation(trpc.brands.update.mutationOptions());
-  const bulkAddSigMembers = useMutation(trpc.signatures.members.bulkCreate.mutationOptions());
-  const updateSigMember = useMutation(trpc.signatures.members.update.mutationOptions());
+  const addSigPeople = useMutation(trpc.sigkitt.people.add.mutationOptions());
+  const updateSigMember = useMutation(trpc.sigkitt.people.update.mutationOptions());
+  // Only for cards made before SigKitt's departments had designs of their own.
   const updateSigSettings = useMutation(trpc.signatures.brands.update.mutationOptions());
-  const createSigCampaign = useMutation(trpc.signatures.campaigns.create.mutationOptions());
+  const saveSigCampaign = useMutation(trpc.sigkitt.campaigns.save.mutationOptions());
+  const sendSigSteps = useMutation(trpc.sigkitt.people.sendSteps.mutationOptions());
+  const refreshSigkitt = () => qc.invalidateQueries(trpc.sigkitt.pathFilter());
   const createTicket = useMutation(trpc.support.create.mutationOptions());
   const createBrand = useMutation(trpc.brands.create.mutationOptions());
   const featureCheckout = useMutation(trpc.featureSubscriptions.checkout.mutationOptions());
@@ -1446,7 +1459,7 @@ function AiGenericExecuteCard({ action, onReject, brandId, outcome, onConfirmed,
   const chatPin = useMutation(trpc.chat.setPinned.mutationOptions());
   const chatLeave = useMutation(trpc.chat.leaveThread.mutationOptions());
   const chatMutations = [chatSend, chatCreateGroup, chatAddMembers, chatRemoveMember, chatRename, chatDiscover, chatInvite, chatAccept, chatDecline, chatArchive, chatMute, chatPin, chatLeave];
-  const pending = [updateDirectory, createLocation, updateLocation, updatePlatform, updateWinTags, updateLink, setDefaultQr, saveEmbed, createCollection, updateCollection, createCampaign, updateCampaign, addCampaignWindow, removeCampaignWindow, inviteStaff, updateBrand, bulkAddSigMembers, updateSigMember, updateSigSettings, createSigCampaign, createTicket, createBrand, featureCheckout, ...chatMutations].some((m) => m.isPending);
+  const pending = [updateDirectory, createLocation, updateLocation, updatePlatform, updateWinTags, updateLink, setDefaultQr, saveEmbed, createCollection, updateCollection, createCampaign, updateCampaign, addCampaignWindow, removeCampaignWindow, inviteStaff, updateBrand, addSigPeople, updateSigMember, updateSigSettings, saveSigCampaign, sendSigSteps, createTicket, createBrand, featureCheckout, ...chatMutations].some((m) => m.isPending);
 
   /**
    * Refresh every chat surface after a write — inbox, lists, badges, requests.
@@ -2053,84 +2066,70 @@ function AiGenericExecuteCard({ action, onReject, brandId, outcome, onConfirmed,
           },
         };
       case 'add_signature_members': {
-        const members = (Array.isArray(p.members) ? p.members : []) as Array<Record<string, any> & { fullName: string }>;
-        const onCreated = (n: number) => {
-          finish();
-          qc.invalidateQueries({ queryKey: trpc.signatures.members.list.queryKey() });
-          qc.invalidateQueries({ queryKey: trpc.signatures.brands.get.queryKey() });
-          qc.invalidateQueries({ queryKey: trpc.signatures.entitlement.queryKey() });
-          toast.success(`${n} signature member${n === 1 ? '' : 's'} added.`);
-        };
-        // `allowSubscribe` guards the retry: subscribe at most once, then re-run
-        // the bulk add — a second needs_subscription means something is off, so
-        // surface it instead of looping.
-        const runBulk = (allowSubscribe: boolean) =>
-          bulkAddSigMembers.mutate(
-            { brandId: brandId!, members },
-            {
-              onSuccess: (res) => {
-                if (res.status === 'created') {
-                  onCreated(res.createdCount);
-                } else if (res.status === 'needs_subscription') {
-                  if (!allowSubscribe || !res.priceId) {
-                    toast.error('A Signatures subscription is required — subscribe from the Signatures Billing page, then confirm again.');
-                    return;
-                  }
-                  featureCheckout.mutate(
-                    { brandId: brandId!, priceId: res.priceId, ...checkoutReturnUrls() },
-                    {
-                      onSuccess: (co) => {
-                        if (co.status === 'active' || co.status === 'already_active' || co.status === 'activated_dev') {
-                          runBulk(false);
-                        } else if (co.url) {
-                          window.open(co.url, '_blank', 'noopener');
-                          toast.info('Complete the subscription in the opened tab, then confirm again.');
-                        }
-                      },
-                      onError: (e) => toastError(e),
-                    },
-                  );
-                }
-              },
-              onError: (e) => toastError(e),
-            },
-          );
+        const members = (Array.isArray(p.members) ? p.members : []) as Array<{ fullName?: string; jobTitle?: string; email?: string }>;
+        const n = members.length;
         return {
           Icon: UserPlus,
-          heading: `Add ${members.length} signature member${members.length === 1 ? '' : 's'}`,
-          cta: members.length === 1 ? 'Add member' : `Add ${members.length} members`,
-          doneLabel: 'Members added',
+          heading: `Add ${n} ${n === 1 ? 'person' : 'people'} to ${String(p.departmentName ?? 'SigKitt')}`,
+          cta: n === 1 ? 'Add person' : `Add ${n} people`,
+          doneLabel: 'Added',
           needsBrand: true,
           rows: members.map((m, i) => ({
-            label: `${i + 1}. ${m.fullName ?? 'Member'}`,
+            label: `${i + 1}. ${m.fullName ?? m.email ?? 'Person'}`,
             value: [m.jobTitle, m.email].filter(Boolean).join(' · ') || '—',
           })),
-          run: () => runBulk(true),
+          run: () => {
+            // Cards from before SigKitt had departments carry none: they can't be added as they were.
+            if (!p.departmentId) return toast.error('This card is from an older version of SigKitt. Ask again and I will make a new one.');
+            addSigPeople.mutate(
+              {
+                brandId: brandId!,
+                departmentId: String(p.departmentId),
+                emails: (Array.isArray(anyP.emails) ? anyP.emails : []) as string[],
+                agreedSeats: Number(p.agreedSeats ?? 0),
+                details: (Array.isArray(anyP.details) ? anyP.details : []) as never,
+              },
+              {
+                onSuccess: ({ added, moved, waiting }) => {
+                  finish();
+                  void refreshSigkitt();
+                  const said = [
+                    added && `${added} added. Their install steps are on the way.`,
+                    waiting && `${waiting} added. They start once a card is added in SigKitt billing.`,
+                    moved && `${moved} moved to ${String(p.departmentName ?? 'the department')}.`,
+                  ].filter(Boolean);
+                  toast.success(said.join(' ') || 'Done.');
+                },
+                onError: (e) => toastError(e),
+              },
+            );
+          },
         };
       }
       case 'update_signature_member':
         return {
-          Icon: Pencil, heading: `Edit signature member: ${String(p.memberName ?? 'member')}`, cta: 'Save changes', doneLabel: 'Member updated', needsBrand: false, rows: changeRows,
+          Icon: Pencil, heading: `Edit details: ${String(p.memberName ?? 'person')}`, cta: 'Save changes', doneLabel: 'Saved', needsBrand: true, rows: changeRows,
           fields: [
             { key: 'fullName', label: 'Full name', required: true },
             { key: 'jobTitle', label: 'Job title' },
-            { key: 'department', label: 'Department' },
-            { key: 'email', label: 'Email', type: 'email' },
+            { key: 'department', label: 'Team on the signature' },
             { key: 'phone', label: 'Phone', type: 'tel' },
             { key: 'mobile', label: 'Mobile', type: 'tel' },
             { key: 'linkedin', label: 'LinkedIn', type: 'url' },
-            { key: 'twitter', label: 'X / Twitter', type: 'url' },
-            { key: 'instagram', label: 'Instagram', type: 'url' },
-            { key: 'facebook', label: 'Facebook', type: 'url' },
-            { key: 'youtube', label: 'YouTube', type: 'url' },
-            { key: 'tiktok', label: 'TikTok', type: 'url' },
-            { key: 'websiteLink', label: 'Website', type: 'url' },
           ],
-          // Rebuild `data` from the proposed keys, reading the (possibly edited)
+          // Rebuild the details from the proposed keys, reading the (possibly edited)
           // top-level values so the user's edits flow through to the mutation.
           run: () => updateSigMember.mutate(
-            { id: String(p.memberId ?? ''), data: Object.fromEntries(Object.keys((anyP.data ?? {}) as Record<string, unknown>).map((k) => [k, String(p[k] ?? '')])) },
-            { onSuccess: () => { finish(); qc.invalidateQueries({ queryKey: trpc.signatures.members.list.queryKey() }); toast.success('Signature member updated.'); }, onError: (e) => toastError(e) },
+            {
+              brandId: brandId!,
+              id: String(p.memberId ?? ''),
+              details: Object.fromEntries(
+                Object.keys((anyP.data ?? {}) as Record<string, unknown>)
+                  .filter((k) => ['fullName', 'jobTitle', 'department', 'phone', 'mobile', 'linkedin'].includes(k))
+                  .map((k) => [k, String(p[k] ?? '')]),
+              ),
+            },
+            { onSuccess: () => { finish(); void refreshSigkitt(); toast.success('Details saved.'); }, onError: (e) => toastError(e) },
           ),
         };
       case 'update_signature_settings':
@@ -2143,26 +2142,54 @@ function AiGenericExecuteCard({ action, onReject, brandId, outcome, onConfirmed,
         };
       case 'create_signature_campaign':
         return {
-          Icon: Megaphone, heading: `Create signature campaign: ${String(p.name ?? '')}`, cta: 'Create campaign', doneLabel: 'Campaign created', needsBrand: false, rows: changeRows,
+          Icon: Megaphone, heading: `New SigKitt campaign: ${String(p.name ?? '')}`, cta: 'Save as draft', doneLabel: 'Draft saved', needsBrand: true, rows: changeRows,
           fields: [
             { key: 'name', label: 'Campaign name', required: true },
-            { key: 'linkUrl', label: 'Click-through URL', type: 'url' },
+            { key: 'linkUrl', label: 'Banner link', type: 'url' },
             { key: 'startsAt', label: 'Starts', type: 'date', future: true },
             { key: 'endsAt', label: 'Ends', type: 'date', future: true },
           ],
-          run: () => createSigCampaign.mutate(
+          // A draft: a campaign needs its banner picture before it can go live.
+          run: () => saveSigCampaign.mutate(
             {
-              signatureBrandId: String(p.signatureBrandId ?? ''),
+              brandId: brandId!,
+              draft: true,
               name: String(p.name ?? ''),
-              linkUrl: p.linkUrl !== undefined ? String(p.linkUrl) : undefined,
-              startsAt: p.startsAt ? new Date(String(p.startsAt)) : undefined,
-              endsAt: p.endsAt ? new Date(String(p.endsAt)) : undefined,
-              memberId: p.memberId ? String(p.memberId) : undefined,
-              rotationMode: anyP.rotationMode,
+              linkUrl: p.linkUrl ? String(p.linkUrl) : null,
+              startsAt: p.startsAt ? new Date(String(p.startsAt)) : null,
+              endsAt: p.endsAt ? new Date(String(p.endsAt)) : null,
+              departmentIds: Array.isArray(anyP.departmentIds) && anyP.departmentIds.length ? (anyP.departmentIds as string[]) : null,
+              rotationMode: anyP.rotationMode === 'random' ? 'random' : 'sequential',
+              banners: [],
             },
-            { onSuccess: () => { finish(); qc.invalidateQueries({ queryKey: trpc.signatures.campaigns.list.queryKey() }); toast.success('Signature campaign created. Upload its banner image in the Signatures app.'); }, onError: (e) => toastError(e) },
+            { onSuccess: () => { finish(); void refreshSigkitt(); toast.success('Draft saved. Add its banner in SigKitt › Campaigns, then switch it on.'); }, onError: (e) => toastError(e) },
           ),
         };
+      case 'send_signature_steps': {
+        const names = (Array.isArray(p.names) ? p.names : []) as string[];
+        const again = Number(p.again ?? 0);
+        const first = Number(p.first ?? 0);
+        const n = names.length;
+        return {
+          Icon: Mail, heading: `Email install steps to ${n} ${n === 1 ? 'person' : 'people'}`, cta: 'Send steps', doneLabel: 'Steps sent', needsBrand: true,
+          rows: [
+            ...(first ? [{ label: 'First steps', value: `${first} ${first === 1 ? 'hasn’t' : 'haven’t'} installed yet` }] : []),
+            ...(again ? [{ label: 'Copy it again', value: `${again} ${again === 1 ? 'has' : 'have'} an older design in their email` }] : []),
+            { label: 'Who', value: names.slice(0, 8).join(', ') + (n > 8 ? ` and ${n - 8} more` : '') },
+          ],
+          run: () => sendSigSteps.mutate(
+            { brandId: brandId!, ids: (Array.isArray(anyP.ids) ? anyP.ids : []) as string[] },
+            {
+              onSuccess: ({ sent, withoutEmail }) => {
+                finish();
+                void refreshSigkitt();
+                toast.success(`Steps sent to ${sent} ${sent === 1 ? 'person' : 'people'}${withoutEmail ? `. ${withoutEmail} had no email address` : ''}.`);
+              },
+              onError: (e) => toastError(e),
+            },
+          ),
+        };
+      }
       case 'create_support_ticket':
         return {
           Icon: LifeBuoy, heading: `Support ticket: ${String(p.subject ?? '')}`, cta: 'Submit ticket', doneLabel: 'Ticket submitted', needsBrand: false,
@@ -3219,7 +3246,9 @@ export function MessagePanel({
   hideHeader = false,
   headerRight,
   surface,
+  place,
   registerAiSend,
+  suggestions = AI_SUGGESTIONS,
 }: {
   threadId: string;
   threadName: string;
@@ -3229,6 +3258,8 @@ export function MessagePanel({
   /** Host surface the panel is embedded in (e.g. 'strategy'). Forwarded to the AI
    *  stream so the server can gate surface-specific extras like continuations. */
   surface?: string;
+  /** AI threads only: the app page open beside the chat (e.g. "sigkitt /team"), told to the model with each message. */
+  place?: string;
   meId?: string;
   identity: ChatIdentity | null;
   attachedProjectId?: string | null;
@@ -3251,6 +3282,8 @@ export function MessagePanel({
    *  through the SAME streamed flow as the composer. Called with the fn on mount
    *  and null on unmount. */
   registerAiSend?: (send: ((text: string) => void) | null) => void;
+  /** AI threads only: the prompts offered while the conversation is empty. */
+  suggestions?: readonly string[];
 }) {
   const trpc = useTRPC();
   const qc = useQueryClient();
@@ -3633,6 +3666,8 @@ export function MessagePanel({
       // later AI turn sees what was actually applied vs. what it proposed.
       edits?: Record<string, unknown>,
     ) => {
+      // An app open beside the chat reads it again.
+      if (outcome === 'confirmed') announceChange();
       qc.setQueryData(msgKey, (old) => {
         if (!old?.pages?.length) return old;
         return {
@@ -4064,7 +4099,7 @@ export function MessagePanel({
       const ac = new AbortController();
       setAiAbort(threadId, ac);
       await streamAiChat(
-        { threadId, ...params, surface, signal: ac.signal },
+        { threadId, ...params, surface, place, signal: ac.signal },
         {
           onDelta: (t) => {
             appendAiDelta(threadId, t);
@@ -4135,7 +4170,7 @@ export function MessagePanel({
       setAiAbort(threadId, null);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [threadId, surface, appendMessage, patchMessage, onRead],
+    [threadId, surface, place, appendMessage, patchMessage, onRead],
   );
 
   // Stream a reply from the AI assistant (AI threads only). Persists the user
@@ -4928,7 +4963,7 @@ export function MessagePanel({
       {/* Suggested prompts — shown on a fresh AI thread (only the welcome notice). */}
       {isAiThread && !aiLocked && !streaming && messages.every((m) => m.type === 'system') && (
         <div className="flex flex-wrap gap-2 px-3 pb-1">
-          {AI_SUGGESTIONS.map((s) => (
+          {suggestions.map((s) => (
             <button
               key={s}
               onClick={() => void handleAiSend(s)}
@@ -4990,7 +5025,7 @@ export function MessagePanel({
           rows={1}
           placeholder={
             aiLocked
-              ? 'Subscribe to use the AI assistant…'
+              ? 'Subscribe to chat…'
               : isAiThread
                 ? 'Ask your AI assistant…'
                 : isMobile

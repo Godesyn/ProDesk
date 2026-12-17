@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link, useLocation } from 'wouter';
 import { useMutation } from '@tanstack/react-query';
 import { toastError } from '../lib/errors';
-import { Mail } from 'lucide-react';
+import { Mail } from '../components/icons';
 import { supabase } from '../lib/supabase';
 import { useTRPC } from '../lib/trpc';
 import { DEV_AUTH_PREFILL } from '../lib/dev-prefill';

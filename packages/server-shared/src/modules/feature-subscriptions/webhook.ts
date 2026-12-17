@@ -16,9 +16,12 @@ import {
 } from '../../db/schema.js';
 import { stripe } from '../stripe/client.js';
 import { FEATURE_SUB_KIND, syncCustomerDefaultPaymentMethod } from './stripe.js';
-import { getUrlShortenerOffer, syncUrlShortenerQuantity } from './per-unit.js';
+import { syncUrlShortenerQuantity } from './per-unit.js';
+import { switchLinkOn } from '../short-links/activation.js';
+import { addRecord } from '../desk/records.js';
 import { FEATURE_KEYS } from './feature-keys.js';
 import { syncSignaturesQuantity } from '../signatures/per-unit.js';
+import { activateWaitingSeats } from '../signatures/seats.js';
 import { settleReviewsReferralOnActivation } from '../reviews/referrals.js';
 import { enqueueEmail } from '../../lib/notify.js';
 
@@ -172,11 +175,7 @@ export async function recordFeatureSubscription(sub: Stripe.Subscription): Promi
       (product.featureKeys ?? []).includes(FEATURE_KEYS.URL_SHORTENER));
   if (grantsUrlShortener && meta.pendingEnableLinkId && meta.brandId) {
     const [link] = await db
-      .select({
-        id: shortLinks.id,
-        isActive: shortLinks.isActive,
-        billedPriceId: shortLinks.billedPriceId,
-      })
+      .select()
       .from(shortLinks)
       .where(
         and(
@@ -185,19 +184,8 @@ export async function recordFeatureSubscription(sub: Stripe.Subscription): Promi
         ),
       )
       .limit(1);
-    if (link && !link.isActive) {
-      // Grandfather the price the first time the link is switched on (mirrors
-      // shortLinks.toggleActive so both activation paths bill identically).
-      let billedPriceId = link.billedPriceId;
-      if (!billedPriceId) {
-        const offer = await getUrlShortenerOffer(db);
-        billedPriceId = offer?.priceId ?? null;
-      }
-      await db
-        .update(shortLinks)
-        .set({ isActive: true, billedPriceId })
-        .where(eq(shortLinks.id, link.id));
-    }
+    // No actor: the payment switched it on, so it is news to everyone.
+    if (link && !link.isActive) await switchLinkOn(db, link, null);
   }
 
   // Signatures: the checkout was started from adding a specific SEAT (member),
@@ -211,11 +199,22 @@ export async function recordFeatureSubscription(sub: Stripe.Subscription): Promi
     (product.featureKey === FEATURE_KEYS.EMAIL_SIGNATURES ||
       (product.featureKeys ?? []).includes(FEATURE_KEYS.EMAIL_SIGNATURES));
   if (grantsSignatures && meta.pendingEnableMemberId) {
-    await db
+    const [member] = await db
       .update(signatureMembers)
       .set({ isActive: true })
-      .where(eq(signatureMembers.id, meta.pendingEnableMemberId));
+      // Stripe can deliver an event twice; only the first one switches it on.
+      .where(and(eq(signatureMembers.id, meta.pendingEnableMemberId), eq(signatureMembers.isActive, false)))
+      .returning({ brandId: signatureMembers.brandId, fullName: signatureMembers.fullName });
+    if (member) {
+      await addRecord(db, {
+        brandId: member.brandId,
+        app: 'sigkitt',
+        kind: 'person_added',
+        title: `${member.fullName} was added to SigKitt`,
+      });
+    }
   }
+  if (grantsSignatures && meta.pendingEnableBrandId) await activateWaitingSeats(db, meta.pendingEnableBrandId);
 
   // Per-unit reconciliation is dispatched by FEATURE KEY — never the generic
   // `perUnit` flag — so each per-unit product meters against its own count.

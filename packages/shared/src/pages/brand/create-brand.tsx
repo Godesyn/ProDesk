@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocation } from 'wouter';
 import { toast } from 'sonner';
 import { toastError } from '../../lib/errors';
-import { Building2, Globe, Check, Loader2, X } from 'lucide-react';
+import { Building2, Globe, Check, Loader2, X } from '../../components/icons';
 import { useTRPC } from '../../lib/trpc';
 import { useCurrentUser } from '../../auth/auth-context';
 import { Card } from '../../components/ui/card';

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useRoute, useLocation } from 'wouter';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Check, FileText, Building2, Plus, ExternalLink, Package as PackageIcon } from 'lucide-react';
+import { Check, FileText, Building2, Plus, ExternalLink, Package as PackageIcon } from '../../components/icons';
 import { toastError } from '../../lib/errors';
 import { useTRPC } from '../../lib/trpc';
 import { useCurrentUser } from '../../auth/auth-context';

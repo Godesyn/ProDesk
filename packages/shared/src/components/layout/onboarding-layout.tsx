@@ -1,7 +1,7 @@
 import { Suspense, type ReactNode } from 'react';
 import { Link, useLocation } from 'wouter';
 import { useQuery } from '@tanstack/react-query';
-import { LogOut, User as UserIcon, CheckCircle2 } from 'lucide-react';
+import { LogOut, User as UserIcon, CheckCircle2 } from '../icons';
 import { useTRPC } from '../../lib/trpc';
 import { useCurrentUser, signOut } from '../../auth/auth-context';
 import { Avatar, AvatarFallback, AvatarImage } from '../ui/avatar';

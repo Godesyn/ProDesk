@@ -16,7 +16,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { AlertCircle, Check, CreditCard, Loader2 } from 'lucide-react';
+import { AlertCircle, Check, CreditCard, Loader2 } from '../components/icons';
 import { useTRPC } from '../lib/trpc';
 import { cn, formatPrice } from '../lib/utils';
 import { toastError } from '../lib/errors';

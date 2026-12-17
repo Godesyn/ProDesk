@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { FolderPlus, Upload, Loader2, FileBox } from 'lucide-react';
+import { FolderPlus, Upload, Loader2, FileBox } from '../../components/icons';
 import { toast } from 'sonner';
 import { toastError } from '../../lib/errors';
 import { useTRPC } from '../../lib/trpc';

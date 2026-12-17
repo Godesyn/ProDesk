@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useLocation, useRoute } from 'wouter';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { ArrowLeft, Plus, LifeBuoy, ChevronRight, Loader2 } from 'lucide-react';
+import { ArrowLeft, Plus, LifeBuoy, ChevronRight, Loader2 } from '../../components/icons';
 import { toastError } from '../../lib/errors';
 import { useTRPC } from '../../lib/trpc';
 import { useCreateSupportTicket } from './use-support';

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Heading, Trash2, GripVertical, Package as PackageIcon } from 'lucide-react';
+import { Heading, Trash2, GripVertical, Package as PackageIcon } from '../../components/icons';
 import {
   DndContext, DragOverlay, closestCorners, PointerSensor, KeyboardSensor,
   useSensor, useSensors, useDroppable,

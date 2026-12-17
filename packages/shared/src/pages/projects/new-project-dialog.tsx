@@ -15,7 +15,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useLocation } from 'wouter';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { Plus, ArrowLeft, CheckCircle2, Circle } from 'lucide-react';
+import { Plus, ArrowLeft, CheckCircle2, Circle } from '../../components/icons';
 import { toast } from 'sonner';
 import { useTRPC } from '../../lib/trpc';
 import { cn, toNumberInput } from '../../lib/utils';

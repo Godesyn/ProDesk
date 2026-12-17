@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { BookOpen, Building2, ExternalLink, Search } from 'lucide-react';
+import { BookOpen, Building2, ExternalLink, Search } from '../../components/icons';
 import { useTRPC } from '../../lib/trpc';
 import { useActiveContext } from '../../hooks/use-active-context';
 import { formatDate } from '../../lib/utils';

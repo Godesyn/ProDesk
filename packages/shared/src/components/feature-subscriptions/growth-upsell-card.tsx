@@ -1,4 +1,4 @@
-import { ArrowRight } from 'lucide-react';
+import { ArrowRight } from '../icons';
 import { priceLabel as priceLabelFrom, fillCardCopy, type PriceParts } from './card-copy';
 
 export interface UpsellProduct extends PriceParts {

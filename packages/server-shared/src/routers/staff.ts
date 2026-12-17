@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { and, eq, or, ilike, count, desc, sql } from 'drizzle-orm';
+import { and, eq, ne, or, ilike, count, desc, sql } from 'drizzle-orm';
 import { TRPCError } from '@trpc/server';
 import { router, protectedProcedure } from '../trpc/trpc.js';
 import { staff, agencies, brands, users } from '../db/schema.js';
@@ -9,6 +9,7 @@ import { enqueueEmail } from '../lib/notify.js';
 import { onStaffInvited, onStaffInvitationAccepted, clearTasksByEntity } from './tasks.js';
 import { handleStaffPermissionGranted, handleStaffPermissionRevoked } from '../modules/chat/threads.js';
 import { maybeResetUserRole } from '../lib/user-role.js';
+import { addRecord } from '../modules/desk/records.js';
 
 const PERMISSIONS = [
   'agencyDashboard', 'brandDashboard', 'clients', 'catalog', 'agencyProjects', 'brandProjects',
@@ -92,7 +93,7 @@ export const staffRouter = router({
       z.object({
         orgType: z.enum(['agency', 'brand']),
         orgId: z.string().uuid(),
-        email: z.string().email(),
+        email: z.string().trim().toLowerCase().email(),
         permissions: permissionListInput.default([]),
       }),
     )
@@ -100,9 +101,31 @@ export const staffRouter = router({
       if (input.orgType === 'agency') await assertAgencyAccess(ctx, input.orgId, 'staffManagement');
       else await assertBrandAccess(ctx, input.orgId, 'staffManagement');
 
+      // One seat per person per team: a second one would split their access in two.
+      const [seat] = await ctx.db
+        .select({ status: staff.status })
+        .from(staff)
+        .where(
+          and(
+            eq(input.orgType === 'agency' ? staff.agencyId : staff.brandId, input.orgId),
+            sql`lower(${staff.email}) = ${input.email}`,
+            ne(staff.status, 'removed'),
+          ),
+        )
+        .limit(1);
+      if (seat) {
+        throw new TRPCError({
+          code: 'CONFLICT',
+          message:
+            seat.status === 'pending'
+              ? 'They’ve already been invited. Open them in the list to send it again.'
+              : 'They’re already on the team.',
+        });
+      }
+
       // If the invitee already has an account, link the userId now so accept/thread
       // side-effects can resolve them.
-      const existingUser = (await ctx.db.select({ id: users.id }).from(users).where(eq(users.email, input.email)).limit(1))[0];
+      const existingUser = (await ctx.db.select({ id: users.id }).from(users).where(sql`lower(${users.email}) = ${input.email}`).limit(1))[0];
 
       const [created] = await ctx.db
         .insert(staff)
@@ -120,6 +143,16 @@ export const staffRouter = router({
         .returning();
 
       await enqueueEmail('staff-invite', { staffId: created.id, origin: ctx.clientOrigin });
+      if (created.brandId) {
+        await addRecord(ctx.db, {
+          brandId: created.brandId,
+          app: 'team',
+          kind: 'invited',
+          title: `${created.email} was invited to the team`,
+          path: '/settings/team',
+          actorUserId: ctx.user.id,
+        });
+      }
 
       // Surface the invitation as a task to the invitee (if they have an account).
       if (existingUser) {
@@ -157,6 +190,17 @@ export const staffRouter = router({
         updated.permissions,
         ctx.db,
       );
+      if (updated.brandId) {
+        await addRecord(ctx.db, {
+          brandId: updated.brandId,
+          app: 'team',
+          kind: 'joined',
+          title: `${[ctx.user.firstName, ctx.user.lastName].filter(Boolean).join(' ') || ctx.user.email} joined the team`,
+          path: '/settings/team',
+          actorUserId: ctx.user.id,
+          dedupeKey: `joined:${updated.id}`,
+        });
+      }
       return updated;
     }),
 

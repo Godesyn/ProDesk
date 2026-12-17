@@ -7,7 +7,7 @@ import { subscribeResilient } from '@shared/lib/resilient-channel';
 /**
  * Dashboard-wide realtime: one Supabase channel subscribed to every table the
  * brand workspace reads, invalidating the React Query keys backed by each. Mounted
- * once in the suite shell (SuiteApp) so every tool/list/stat is live without
+ * once in the shell (desk/desk.tsx) so every tool/list/stat is live without
  * per-screen wiring. Mirrors the Prodesk app's `GlobalRealtime` registry
  * (packages/shared/src/lib/realtime-registry.ts), scoped to the dashboard's queries.
  *
@@ -17,7 +17,7 @@ import { subscribeResilient } from '@shared/lib/resilient-channel';
  *
  * Chat is intentionally excluded: MessagePanel owns its own per-thread channel,
  * and a second subscription to the same topic throws (supabase reuses channels by
- * topic — see the dock/strategy suppression note in SuiteApp).
+ * topic — which is why the Strategist hides on the Growth strategy page).
  *
  * Query keys use the procedure-level prefix (no input), which invalidates every
  * cached instance of that query regardless of its arguments (brandId, search, …).
@@ -34,6 +34,7 @@ export function useDashboardRealtime() {
         trpc.brands.mine.queryKey(),
         trpc.brands.byId.queryKey(),
         trpc.brands.dashboardStats.queryKey(),
+        trpc.desk.home.queryKey(),
       ],
       // Services catalogue (published via the brand's derived agency).
       services: [trpc.services.list.queryKey()],
@@ -41,6 +42,8 @@ export function useDashboardRealtime() {
       staff: [
         trpc.staff.list.queryKey(),
         trpc.brands.dashboardStats.queryKey(),
+        trpc.desk.team.queryKey(),
+        trpc.desk.home.queryKey(),
       ],
       // Proposals drive the "to action" signal + the dashboard's pending count.
       proposals: [
@@ -54,7 +57,10 @@ export function useDashboardRealtime() {
       files: [trpc.files.list.queryKey(), trpc.files.search.queryKey()],
       folders: [trpc.files.folders.queryKey()],
       // Billing / AI feature entitlements (Strategy + Account → Billing).
-      feature_subscriptions: [trpc.featureSubscriptions.myForBrand.queryKey()],
+      feature_subscriptions: [
+        trpc.featureSubscriptions.myForBrand.queryKey(),
+        trpc.desk.home.queryKey(),
+      ],
       // The signed-in user's own row: profile + notification preferences. Refetch
       // auth.me so the top bar / account screen re-derive live across tabs/devices.
       users: [

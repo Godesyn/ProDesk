@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Pen, Highlighter, Type, Undo2, Redo2, Save, X, Loader2, Minus, Plus } from 'lucide-react';
+import { Pen, Highlighter, Type, Undo2, Redo2, Save, X, Loader2, Minus, Plus } from '../icons';
 import { toast } from 'sonner';
 import * as pdfjsLib from 'pdfjs-dist';
 // Vite resolves the worker as a module worker; wiring it via workerPort avoids

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Search } from 'lucide-react';
+import { Search } from '../../components/icons';
 import { cn } from '../../lib/utils';
 import { Card } from '../../components/ui/card';
 import { Input } from '../../components/ui/input';

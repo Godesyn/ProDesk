@@ -329,8 +329,8 @@ export function cardPhrase(card: { brand: string; last4: string } | null): strin
 export const FEATURE_GUIDE: Record<string, { app: string; guards: string; billedAction: string }> = {
   [FEATURE_KEYS.AI_GROWTH_STRATEGY]: {
     app: 'Dashboard (Growth Strategy)',
-    guards: 'This AI growth-strategy assistant. Without an active subscription the AI chat is unavailable for the brand.',
-    billedAction: 'A flat monthly subscription (not per-unit) that unlocks this AI assistant.',
+    guards: 'This AI assistant. It is currently included for every brand, so no subscription is needed to use it.',
+    billedAction: 'Nothing for now: the AI assistant is included with every app.',
   },
   [FEATURE_KEYS.URL_SHORTENER]: {
     app: 'Links',

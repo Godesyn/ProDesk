@@ -21,7 +21,7 @@ export function Providers({ children }: { children: ReactNode }) {
             <ConfirmProvider>
               <FileViewerProvider>
                 {children}
-                <Toaster richColors position="top-right" />
+                <Toaster richColors position="top-center" />
                 {/* Mounted here so EVERY frontend gets it, including any created
                     from clients/_template later. Clears a `pointer-events: none`
                     that a Radix layer left on <body> after unmounting before its

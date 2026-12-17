@@ -1,6 +1,6 @@
 import express from 'express';
 import type { Request } from 'express';
-import { db, eq, sql, and } from '@prodesk/server-shared/db';
+import { db, eq, sql } from '@prodesk/server-shared/db';
 import {
   shortLinks,
   linkDestinationWindows,
@@ -8,12 +8,14 @@ import {
 } from '@prodesk/server-shared/db/schema';
 import { env } from '@prodesk/server-shared/lib/env';
 import { isHttpUrl } from '@prodesk/server-shared/lib/http-url';
+import { codeState, isDown } from '@prodesk/server-shared/modules/short-links/code-state';
 import { recordLinkEvent } from '@prodesk/server-shared/modules/short-links/events';
 import {
   nextScheduleChange,
   resolveCampaignDestination,
   type CampaignResolution,
 } from '@prodesk/server-shared/modules/short-links/campaign-schedule';
+import { DEMO_SLUG } from '@prodesk/server-shared/modules/short-links/slug-format';
 import { recordSignatureEvent } from '@prodesk/server-shared/modules/signatures/events';
 import {
   detectBot,
@@ -21,8 +23,11 @@ import {
   utcDayStamp,
 } from '@prodesk/server-shared/modules/analytics/capture';
 import { lookup } from 'fast-geoip';
-import { landingHtml, sharedAsset } from './landing.js';
-import { hasSupabaseSession } from './session.js';
+import { destinationDownHtml, formerOwner, messageHtml, notActiveHtml, notLiveYetHtml, pausedHtml, publicBrand } from './pages.js';
+import { appOrigin } from './origin.js';
+import { followBanner, showBanner } from './banner.js';
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const app = express();
 app.set('trust proxy', true);
@@ -92,226 +97,6 @@ const SIGNATURE_EVENT_TYPES = new Set([
   'website_click',
 ]);
 
-/**
- * Resolve an origin host to a full URL (including http/https protocol).
- */
-function getOriginUrl(host: string): string {
-  if (host.startsWith('http://') || host.startsWith('https://')) {
-    return host;
-  }
-  const proto = host.includes('localhost') || host.includes('127.0.0.1') ? 'http' : 'https';
-  return `${proto}://${host}`;
-}
-
-/** Absolute origin of the Links app — where a signed-in visitor belongs. */
-function appOrigin(): string {
-  return getOriginUrl(env.VITE_LINKS_PRODESK_ORIGIN);
-}
-
-function getNotFoundHtml(path = '/'): string {
-  const cleanPath = path.startsWith('/') ? path : `/${path}`;
-  const targetUrl = `${appOrigin()}${cleanPath}`;
-  return `
-    <!DOCTYPE html>
-    <html lang="en">
-    <head>
-      <meta charset="UTF-8">
-      <meta name="viewport" content="width=device-width, initial-scale=1.0">
-      <title>Link Not Found</title>
-      <style>
-        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; margin: 0; background-color: #f9fafb; color: #111827; }
-        h1 { margin-bottom: 8px; font-size: 24px; font-weight: 600; }
-        p { color: #6b7280; margin-bottom: 24px; text-align: center; max-width: 400px; line-height: 1.5; }
-        a { color: #000; font-weight: 500; text-decoration: none; padding: 8px 16px; border-radius: 6px; background-color: #fff; border: 1px solid #d1d5db; transition: background-color 0.2s; }
-        a:hover { background-color: #f3f4f6; }
-      </style>
-    </head>
-    <body>
-      <h1>Link Not Found</h1>
-      <p>The link you are trying to access does not exist or has been disabled by the owner.</p>
-      <a href="${escapeHtml(targetUrl)}">Go to Adeyy</a>
-    </body>
-    </html>
-`;
-}
-/**
- * The page a CAMPAIGN shows when no window is in effect and its fallback is TEXT
- * rather than a URL — e.g. "No promotions right now".
- *
- * This is the standard "not live yet, come back" pattern rather than a bare
- * sentence on a page: a status dot so the state reads at a glance, the owner's
- * message as the only real content, and — when the schedule says when the link
- * starts working again — the return time plus a countdown. The chrome stays
- * deliberately quiet; the message is the campaign owner's, not ours.
- *
- * `nextChangeAt` is rendered as a machine-readable ISO instant and formatted in
- * the VISITOR's timezone by the inline script: the server has no idea where they
- * are, and "back at 9am" in the wrong zone is worse than no time at all. With JS
- * off, the `<time>` element's server-rendered UTC text stands in. When the
- * countdown reaches the switch-over the page reloads itself once, so someone
- * waiting on a launch lands on the real destination without touching anything.
- *
- * The message is user-authored, so it is HTML-escaped — a campaign fallback must
- * never be able to inject markup or script into a page we serve. It is also kept
- * out of the script entirely (the only value the script reads is the ISO date,
- * via a data attribute), so there is no JS string context to escape for.
- */
-function getCampaignMessageHtml(message: string, nextChangeAt?: Date | null): string {
-  const iso = nextChangeAt ? nextChangeAt.toISOString() : '';
-  const utcLabel = nextChangeAt
-    ? `${nextChangeAt.toUTCString().replace(/:\d\d GMT$/, ' UTC')}`
-    : '';
-  return `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="robots" content="noindex">
-  <title>${escapeHtml(message.slice(0, 60))}</title>
-  <style>
-    :root {
-      color-scheme: light dark;
-      --bg: #f6f7f9;
-      --card: #ffffff;
-      --ink: #111827;
-      --ink-60: #6b7280;
-      --ink-40: #9ca3af;
-      --line: #e7e9ee;
-      --dot: #f59e0b;
-      --shadow: 0 1px 2px rgba(17, 24, 39, 0.04), 0 12px 32px -12px rgba(17, 24, 39, 0.12);
-    }
-    @media (prefers-color-scheme: dark) {
-      :root {
-        --bg: #0c0d10;
-        --card: #15171c;
-        --ink: #f3f4f6;
-        --ink-60: #9ca3af;
-        --ink-40: #6b7280;
-        --line: #24272f;
-        --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 32px -12px rgba(0, 0, 0, 0.6);
-      }
-    }
-    * { box-sizing: border-box; }
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-      display: flex; align-items: center; justify-content: center;
-      min-height: 100vh; margin: 0; padding: 24px;
-      background: var(--bg); color: var(--ink);
-      -webkit-font-smoothing: antialiased;
-    }
-    main {
-      width: 100%; max-width: 30rem;
-      background: var(--card);
-      border: 1px solid var(--line);
-      border-radius: 18px;
-      box-shadow: var(--shadow);
-      padding: 30px 28px 24px;
-      text-align: center;
-      /* A fallback message is user-authored and may contain a long unbroken
-         string; wrap it rather than let it widen the card off-screen. */
-      overflow-wrap: anywhere;
-    }
-    .status {
-      display: inline-flex; align-items: center; gap: 7px;
-      font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase;
-      color: var(--ink-60); margin-bottom: 18px;
-    }
-    .dot {
-      width: 7px; height: 7px; border-radius: 50%;
-      background: var(--dot); flex: 0 0 auto;
-      box-shadow: 0 0 0 0 var(--dot);
-      animation: pulse 2.4s ease-out infinite;
-    }
-    /* Decorative only — a visitor who asked for less motion just gets a dot. */
-    @media (prefers-reduced-motion: reduce) { .dot { animation: none; } }
-    @keyframes pulse {
-      0% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.5); }
-      70%, 100% { box-shadow: 0 0 0 7px rgba(245, 158, 11, 0); }
-    }
-    .message {
-      font-size: 19px; line-height: 1.55; margin: 0;
-      white-space: pre-line; text-wrap: pretty;
-    }
-    .back {
-      margin: 22px 0 0; padding-top: 18px;
-      border-top: 1px solid var(--line);
-      font-size: 13.5px; color: var(--ink-60);
-    }
-    .back strong { color: var(--ink); font-weight: 600; }
-    .countdown { display: block; margin-top: 3px; font-size: 12px; color: var(--ink-40); }
-    footer { margin-top: 22px; font-size: 11px; color: var(--ink-40); }
-    footer a { color: inherit; text-decoration: none; border-bottom: 1px solid var(--line); }
-    footer a:hover { color: var(--ink-60); }
-  </style>
-</head>
-<body>
-  <main>
-    <span class="status"><span class="dot"></span>Not running right now</span>
-    <p class="message">${escapeHtml(message)}</p>
-    ${
-      iso
-        ? `<p class="back" id="back">Back on <strong><time datetime="${escapeHtml(iso)}" id="at">${escapeHtml(utcLabel)}</time></strong><span class="countdown" id="in"></span></p>`
-        : ''
-    }
-    <footer><a href="${appOrigin()}">Powered by Adeyy</a></footer>
-  </main>
-  ${
-    iso
-      ? `<script>
-    (function () {
-      var el = document.getElementById('at');
-      var at = new Date(el.getAttribute('datetime'));
-      if (isNaN(at.getTime())) return;
-      try {
-        el.textContent = at.toLocaleString(undefined, {
-          weekday: 'long', day: 'numeric', month: 'long',
-          hour: 'numeric', minute: '2-digit',
-        });
-      } catch (e) { /* keep the server-rendered UTC text */ }
-
-      var out = document.getElementById('in');
-      var reloaded = false;
-      function tick() {
-        var ms = at.getTime() - Date.now();
-        if (ms <= 0) {
-          // The schedule has moved on — ask the server again, once, and the
-          // visitor lands wherever the link now points.
-          out.textContent = 'Opening…';
-          if (!reloaded) { reloaded = true; location.reload(); }
-          return;
-        }
-        var mins = Math.floor(ms / 60000);
-        var hours = Math.floor(mins / 60);
-        var days = Math.floor(hours / 24);
-        out.textContent =
-          days > 0 ? 'in ' + days + (days === 1 ? ' day' : ' days')
-          : hours > 0 ? 'in ' + hours + (hours === 1 ? ' hour' : ' hours')
-          : mins > 0 ? 'in ' + mins + (mins === 1 ? ' minute' : ' minutes')
-          : 'in under a minute';
-        // Coarse remaining time needs coarse updates; only the last hour ticks
-        // every second, so a page left open overnight costs ~nothing.
-        setTimeout(tick, hours > 0 ? 60000 : 1000);
-      }
-      tick();
-    })();
-  </script>`
-      : ''
-  }
-</body>
-</html>
-`;
-}
-
-/** Escape the five characters that matter for HTML text/attribute contexts. */
-function escapeHtml(s: string): string {
-  return s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
 app.get('/health', (_req, res) => {
   res.json({ ok: true, env: env.NODE_ENV });
 });
@@ -323,44 +108,11 @@ app.get('/favicon.ico', (_req, res) => {
   );
 });
 
-/**
- * Static assets behind the landing page (its CSS, motion script, logos), served
- * from packages/shared/public — the very files the Links frontend publishes at
- * these same URLs, so the page needs no host-specific rewriting. Registered
- * before `/:slug` so `/adeyy/...` can never be mistaken for a short link.
- */
-app.get('/adeyy/*', (req, res) => {
-  const asset = sharedAsset(req.path, appOrigin());
-  if (!asset) return res.status(404).send(getNotFoundHtml(req.originalUrl));
-  res.setHeader('Content-Type', asset.contentType);
-  res.setHeader('Cache-Control', 'public, max-age=600');
-  return res.send(asset.body);
-});
+/** Nobody lives here: the front door of the short-link address is Addey's own site. */
+app.get('/', (_req, res) => res.redirect(302, appOrigin()));
 
-/**
- * Root of the redirector host (url.adeyy.com) — a real front door rather than an
- * unconditional bounce:
- *  - signed in (the `.adeyy.com` session cookie reaches us, see ./session) →
- *    straight to the Links app, in this same window. Both hosts sit under
- *    adeyy.com, so it boots signed in off the very same cookie — no hand-off,
- *    no round-trip, nothing to mint.
- *  - signed out → the SAME marketing page the app domain would show, so the
- *    visitor stays here instead of being handed a login screen on another host.
- *
- * The response therefore depends on a cookie: `Vary` says so and `no-store`
- * keeps any proxy from serving one visitor's outcome to another — a cached 302
- * would send signed-out visitors into the app, and a cached landing page would
- * strand signed-in ones.
- */
-app.get('/', (req, res) => {
-  res.setHeader('Cache-Control', 'no-store');
-  res.setHeader('Vary', 'Cookie');
-  if (hasSupabaseSession(req.get('cookie'), req.get('host'))) {
-    return res.redirect(302, appOrigin());
-  }
-  res.setHeader('Content-Type', 'text/html; charset=utf-8');
-  return res.send(landingHtml(appOrigin()));
-});
+/** The code on Addey's public page, which people do point their phones at. */
+app.get(`/${DEMO_SLUG}`, (_req, res) => res.redirect(302, `${appOrigin()}/#try`));
 
 /**
  * Email-signature click tracking. Exported signatures wrap every clickable link
@@ -416,19 +168,26 @@ app.get('/s', async (req, res) => {
   return res.redirect(302, parsed.toString());
 });
 
+/** The banner in someone's signature, and where a click on it goes. */
+app.get('/b/:memberId', (req, res, next) => (UUID_RE.test(req.params.memberId) ? showBanner(req, res) : next()));
+app.get('/b/:memberId/go', (req, res, next) =>
+  UUID_RE.test(req.params.memberId)
+    ? followBanner(req, res, { ...captureSignals(req), country: getCountry(req) }, appOrigin())
+    : next(),
+);
+
 /**
  * Verdiict review-page hop. QR codes encode this URL with the location's
  * immutable id, so a printed code survives any number of review-link (slug)
  * renames — each scan resolves the CURRENT slug and 302s to the Verdiict
  * frontend. Query params are passed through (e.g. a future ?rr= read receipt).
  */
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 app.get('/v/:locationId', async (req, res) => {
   const { locationId } = req.params;
   const reviewsOrigin = env.VITE_REVIEWS_PRODESK_ORIGIN;
   const proto = reviewsOrigin.includes('localhost') ? 'http' : 'https';
   if (!UUID_RE.test(locationId)) {
-    return res.status(404).send(getNotFoundHtml(req.originalUrl));
+    return res.status(404).send(notActiveHtml(null));
   }
   try {
     const [loc] = await db
@@ -443,7 +202,7 @@ app.get('/v/:locationId', async (req, res) => {
   } catch (error) {
     console.error('Error resolving review location:', error);
   }
-  return res.status(404).send(getNotFoundHtml(req.originalUrl));
+  return res.status(404).send(notActiveHtml(null));
 });
 
 app.get('/:slug', async (req, res) => {
@@ -460,15 +219,21 @@ app.get('/:slug', async (req, res) => {
         destinationUrl: shortLinks.destinationUrl,
         fallbackText: shortLinks.fallbackText,
         brandId: shortLinks.brandId,
+        isActive: shortLinks.isActive,
+        firstLiveAt: shortLinks.firstLiveAt,
+        failedChecks: shortLinks.failedChecks,
       })
       .from(shortLinks)
-      .where(
-        and(
-          sql`lower(${shortLinks.slug}) = ${slug.toLowerCase()}`,
-          eq(shortLinks.isActive, true),
-        ),
-      )
+      .where(sql`lower(${shortLinks.slug}) = ${slug.toLowerCase()}`)
       .limit(1);
+
+    if (link && !link.isActive) {
+      // Switched on a minute from now, it must work: nothing may remember this.
+      res.set('Cache-Control', 'no-store');
+      return codeState(link) === 'draft'
+        ? res.status(404).send(notLiveYetHtml())
+        : res.send(pausedHtml(await publicBrand(link.brandId)));
+    }
 
     if (link) {
       // A CAMPAIGN's destination depends on the date: its windows override the
@@ -497,7 +262,7 @@ app.get('/:slug', async (req, res) => {
         // Misconfigured campaign (no window in effect, no fallback of either
         // kind) — nothing to serve, so treat it as a dead slug.
         if (!resolution) {
-          return res.status(404).send(getNotFoundHtml(req.originalUrl));
+          return res.status(404).send(notActiveHtml(null));
         }
       }
 
@@ -540,7 +305,7 @@ app.get('/:slug', async (req, res) => {
         return res
           .status(200)
           .set('Cache-Control', 'no-store')
-          .send(getCampaignMessageHtml(resolution.text, nextChangeAt));
+          .send(messageHtml(await publicBrand(link.brandId), resolution.text, nextChangeAt));
       }
 
       const target = resolution?.url ?? link.destinationUrl;
@@ -549,13 +314,19 @@ app.get('/:slug', async (req, res) => {
       // the belt-and-braces guard so a bad row 404s instead of crashing.
       // Only http(s) is safe to 302 to — a stored `javascript:`/`data:` URL 404s.
       if (!target || !isHttpUrl(target)) {
-        return res.status(404).send(getNotFoundHtml(req.originalUrl));
+        return res.status(404).send(notActiveHtml(null));
+      }
+      if (isDown(link)) {
+        return res.set('Cache-Control', 'no-store').send(destinationDownHtml(await publicBrand(link.brandId), target));
       }
       // A campaign's answer changes on a schedule, so it must never be cached by
       // the browser or an intermediary the way a permanent link could be.
       if (link.kind === 'campaign') res.set('Cache-Control', 'no-store');
       return res.redirect(302, target);
     }
+
+    const former = await formerOwner(slug);
+    if (former) return res.status(410).send(notActiveHtml(former.brandId ? await publicBrand(former.brandId) : null));
   } catch (error: any) {
     if (error?.code === '42P01' || error?.cause?.code === '42P01') {
       console.warn(
@@ -567,12 +338,12 @@ app.get('/:slug', async (req, res) => {
   }
 
   // Not found or error
-  res.status(404).send(getNotFoundHtml(req.originalUrl));
+  res.status(404).send(notActiveHtml(null));
 });
 
 // Catch-all for any other unmatched routes (e.g. /foo/bar)
-app.use((req, res) => {
-  res.status(404).send(getNotFoundHtml(req.originalUrl));
+app.use((_req, res) => {
+  res.status(404).send(notActiveHtml(null));
 });
 
 const port = process.env.PORT || 4001; // Default to a different port than main backend

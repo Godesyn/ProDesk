@@ -9,7 +9,7 @@
  * the token-lean model shape). This is the single source of truth for the query
  * logic so the chatbot and the dashboard can never silently drift apart.
  */
-import { and, count, countDistinct, desc, eq, gte, inArray, sql, type AnyColumn, type SQL } from 'drizzle-orm';
+import { and, count, countDistinct, desc, eq, gte, inArray, isNotNull, isNull, lt, sql, type AnyColumn, type SQL } from 'drizzle-orm';
 import type { DB } from '../../db/index.js';
 import {
   brands,
@@ -23,6 +23,8 @@ import {
   nextScheduleChange,
   resolveCampaignDestination,
 } from './campaign-schedule.js';
+import { DEFAULT_TIME_ZONE, lastDays, startOfDay } from '../desk/time-zone.js';
+import type { CodeState } from './code-state.js';
 
 /** Encode a keyset cursor from the last row's (createdAt, id). */
 export function encodeCursor(createdAt: Date, id: string): string {
@@ -46,11 +48,22 @@ export interface ListShortLinksOpts {
   kind?: ShortLinkKind;
   /** Filter by active state: true=active, false=inactive, omit=all. */
   isActive?: boolean;
+  /** Filter by where the code is in its life. See code-state.ts. */
+  state?: CodeState;
   /** Page size. The caller adds its own cap (tool=30, tRPC=1–100). */
   limit: number;
   /** Keyset cursor from a previous page (base64 of `<createdAt ISO>|<id>`). */
   cursor?: string;
 }
+
+/** SQL for code-state.ts. */
+export const inState = (state: CodeState): SQL =>
+  state === 'live'
+    ? eq(shortLinks.isActive, true)
+    : and(eq(shortLinks.isActive, false), (state === 'parked' ? isNotNull : isNull)(shortLinks.firstLiveAt))!;
+
+/** Escape what LIKE treats as a pattern, so "50%" finds "50%". */
+export const likeContains = (q: string) => `%${q.replace(/[\\%_]/g, '\\$&')}%`;
 
 /**
  * Brand-scoped short links, newest first, keyset-paginated on (createdAt, id).
@@ -60,10 +73,11 @@ export async function listShortLinks(db: DB, brandId: string, opts: ListShortLin
   const filters = [eq(shortLinks.brandId, brandId)];
   if (opts.kind) filters.push(eq(shortLinks.kind, opts.kind));
   if (opts.isActive !== undefined) filters.push(eq(shortLinks.isActive, opts.isActive));
+  if (opts.state) filters.push(inState(opts.state));
   if (opts.search) {
-    const like = '%' + opts.search + '%';
+    const like = likeContains(opts.search);
     filters.push(
-      sql`(${shortLinks.nickname} ILIKE ${like} OR ${shortLinks.slug} ILIKE ${like} OR ${shortLinks.destinationUrl} ILIKE ${like})`,
+      sql`(${shortLinks.nickname} ILIKE ${like} OR ${shortLinks.slug} ILIKE ${like} OR ${shortLinks.destinationUrl} ILIKE ${like} OR array_to_string(${shortLinks.tags}, ' ') ILIKE ${like})`,
     );
   }
   const cur = decodeCursor(opts.cursor);
@@ -142,131 +156,196 @@ export async function listCampaignsWithSchedule(
   };
 }
 
-export interface LinkAnalyticsOpts {
-  /** Event window in days (1–365). Caller validates the range. */
+export interface ClickStatsOpts {
+  /** Window in days, today included (1–365). Caller validates the range. */
   days?: number;
-  /** Include bot/prefetch hits in the windowed event breakdowns. */
+  /** Include bot/prefetch hits. */
   includeBots?: boolean;
-  /** How many top links to return (default 10). */
-  topLimit?: number;
+  /** Whose midnight the days start at. */
+  timeZone?: string;
 }
 
 /**
- * Full click-analytics superset for a brand: all-time totals + top links, plus
- * the windowed event-based series and
- * device/browser/os/referrer/country/source breakdowns from link_events.
- * Both the dashboard (`shortLinks.analytics`) and the chatbot read this; the
- * chatbot returns a subset.
+ * Clicks on a brand's codes, or on one of them, over the last `days` days: totals
+ * against the same stretch before it, one bucket per day, and who clicked.
  */
-export async function getLinkAnalytics(db: DB, brandId: string, opts: LinkAnalyticsOpts = {}) {
-  const days = opts.days ?? 30;
-  const includeBots = opts.includeBots ?? false;
-  const topLimit = opts.topLimit ?? 10;
+export async function getClickStats(db: DB, scope: { brandId: string; linkId?: string }, opts: ClickStatsOpts = {}) {
+  const { days = 30, includeBots = false, timeZone = DEFAULT_TIME_ZONE } = opts;
+  const dates = lastDays(timeZone, days * 2, new Date());
+  const before = startOfDay(timeZone, dates[0]!);
+  const since = startOfDay(timeZone, dates[days]!);
+  const codes = [eq(linkEvents.brandId, scope.brandId), ...(scope.linkId ? [eq(linkEvents.linkId, scope.linkId)] : [])];
+  const people = includeBots ? [] : [eq(linkEvents.isBot, false)];
+  const inWindow = and(...codes, ...people, gte(linkEvents.occurredAt, since));
 
-  const scope = [eq(shortLinks.brandId, brandId)];
-
-  const [totals] = await db
-    .select({
-      totalLinks: count(),
-      activeLinks: sql<number>`count(*) filter (where ${shortLinks.isActive})`,
-      totalClicks: sql<number>`coalesce(sum(${shortLinks.clickCount}), 0)`,
-    })
-    .from(shortLinks)
-    .where(and(...scope));
-
-  const topLinks = await db
-    .select({
-      id: shortLinks.id,
-      slug: shortLinks.slug,
-      nickname: shortLinks.nickname,
-      clickCount: shortLinks.clickCount,
-      isActive: shortLinks.isActive,
-    })
-    .from(shortLinks)
-    .where(and(...scope))
-    .orderBy(desc(shortLinks.clickCount))
-    .limit(topLimit);
-
-  // ── Event-based windowed analytics (link_events) ──────────────────────
-  const since = new Date(Date.now() - days * 86_400_000);
-  const evScope = [eq(linkEvents.brandId, brandId), gte(linkEvents.occurredAt, since)];
-  if (!includeBots) evScope.push(eq(linkEvents.isBot, false));
-
-  const dayExpr = sql<string>`to_char(date_trunc('day', ${linkEvents.occurredAt}), 'YYYY-MM-DD')`;
-  const seriesRows = await db
-    .select({ day: dayExpr, clicks: count(), unique: countDistinct(linkEvents.ipHash) })
-    .from(linkEvents)
-    .where(and(...evScope))
-    .groupBy(dayExpr)
-    .orderBy(dayExpr);
-
-  // Fill gaps so the chart has one bucket per day across the window.
-  const byDay = new Map(
-    seriesRows.map((r) => [r.day, { clicks: Number(r.clicks), unique: Number(r.unique) }]),
-  );
-  const series: { day: string; clicks: number; unique: number }[] = [];
-  for (let i = days - 1; i >= 0; i--) {
-    const d = new Date(Date.now() - i * 86_400_000).toISOString().slice(0, 10);
-    series.push({ day: d, clicks: 0, unique: 0, ...byDay.get(d) });
-  }
-
-  const breakdown = async (col: AnyColumn | SQL, fallback: string) => {
-    const keyExpr = sql<string>`coalesce(nullif(${col}, ''), ${fallback})`;
-    const rows = await db
-      .select({ key: keyExpr, n: count() })
+  const totals = {
+    clicks: count(),
+    scans: sql<number>`count(*) filter (where ${linkEvents.source} = 'qr')`.mapWith(Number),
+    unique: countDistinct(linkEvents.ipHash),
+  };
+  const day = sql<string>`to_char(${linkEvents.occurredAt} at time zone ${timeZone}, 'YYYY-MM-DD')`;
+  const breakdown = (col: AnyColumn | SQL, fallback: string) =>
+    db
+      .select({ key: sql<string>`coalesce(nullif(${col}, ''), ${fallback})`, n: count() })
       .from(linkEvents)
-      .where(and(...evScope))
-      // Group by the SELECT ordinal, not by re-emitting keyExpr: `fallback` is a
-      // bind parameter, so re-emitting the expression gives GROUP BY a different
-      // parameter position than SELECT and Postgres rejects it (42803). `group by
-      // 1` refers to the first output column (keyExpr) and sidesteps the mismatch.
+      .where(inWindow)
+      // By position: `fallback` is a bind parameter, and repeating the expression
+      // would bind it again, which Postgres takes for a different one (42803).
       .groupBy(sql`1`)
       .orderBy(desc(count()))
       .limit(8);
-    return rows.map((r) => ({ key: r.key, n: Number(r.n) }));
-  };
 
-  const [byDevice, byBrowser, byOs, byReferrer, byCountry, bySource, [eventTotals], [botTotals]] =
-    await Promise.all([
-      breakdown(linkEvents.device, 'other'),
-      breakdown(linkEvents.browser, 'Unknown'),
-      breakdown(linkEvents.os, 'Unknown'),
-      breakdown(linkEvents.referrerHost, 'Direct / none'),
-      breakdown(linkEvents.country, 'Unknown'),
-      breakdown(linkEvents.source, 'link'),
-      db.select({ clicks: count(), unique: countDistinct(linkEvents.ipHash) }).from(linkEvents).where(and(...evScope)),
-      // Bot hits in the window regardless of the includeBots filter, so the UI
-      // can show "+N filtered" even when they're excluded.
-      db
-        .select({ bots: count() })
-        .from(linkEvents)
-        .where(
-          and(
-            eq(linkEvents.brandId, brandId),
-            gte(linkEvents.occurredAt, since),
-            eq(linkEvents.isBot, true),
-          ),
-        ),
-    ]);
+  const [[now], [earlier], [bots], perDay, byDevice, byOs, byBrowser, byCountry, byReferrer, bySource] = await Promise.all([
+    db.select(totals).from(linkEvents).where(inWindow),
+    db
+      .select(totals)
+      .from(linkEvents)
+      .where(and(...codes, ...people, gte(linkEvents.occurredAt, before), lt(linkEvents.occurredAt, since))),
+    // Whatever the filter says, so the screen can offer "+N bots".
+    db
+      .select({ n: count() })
+      .from(linkEvents)
+      .where(and(...codes, gte(linkEvents.occurredAt, since), eq(linkEvents.isBot, true))),
+    db.select({ day, ...totals }).from(linkEvents).where(inWindow).groupBy(sql`1`),
+    breakdown(linkEvents.device, 'other'),
+    breakdown(linkEvents.os, 'Unknown'),
+    breakdown(linkEvents.browser, 'Unknown'),
+    breakdown(linkEvents.country, 'Unknown'),
+    breakdown(linkEvents.referrerHost, 'Direct / none'),
+    breakdown(linkEvents.source, 'link'),
+  ]);
 
+  const byDay = new Map(perDay.map((r) => [r.day, r]));
   return {
-    totalLinks: Number(totals?.totalLinks ?? 0),
-    activeLinks: Number(totals?.activeLinks ?? 0),
-    totalClicks: Number(totals?.totalClicks ?? 0),
-    topLinks: topLinks.map((l) => ({ ...l, clickCount: Number(l.clickCount) })),
     days,
-    windowClicks: Number(eventTotals?.clicks ?? 0),
-    uniqueVisitors: Number(eventTotals?.unique ?? 0),
-    botCount: Number(botTotals?.bots ?? 0),
     includeBots,
-    series,
+    windowClicks: now!.clicks,
+    scans: now!.scans,
+    uniqueVisitors: now!.unique,
+    previous: earlier!,
+    botCount: bots!.n,
+    series: dates.slice(days).map((d) => byDay.get(d) ?? { day: d, clicks: 0, scans: 0, unique: 0 }),
     byDevice,
-    byBrowser,
     byOs,
-    byReferrer,
+    byBrowser,
     byCountry,
+    byReferrer,
     bySource,
   };
+}
+
+/**
+ * A brand's click analytics: all-time totals and top links, plus the window from
+ * getClickStats. Both the dashboard (`shortLinks.analytics`) and the chatbot read
+ * this; the chatbot returns a subset.
+ */
+export async function getLinkAnalytics(db: DB, brandId: string, opts: ClickStatsOpts & { topLimit?: number } = {}) {
+  const ofBrand = eq(shortLinks.brandId, brandId);
+  const [[totals], topLinks, stats] = await Promise.all([
+    db
+      .select({
+        totalLinks: count(),
+        activeLinks: sql<number>`count(*) filter (where ${shortLinks.isActive})`.mapWith(Number),
+        totalClicks: sql<number>`coalesce(sum(${shortLinks.clickCount}), 0)`.mapWith(Number),
+      })
+      .from(shortLinks)
+      .where(ofBrand),
+    db
+      .select({
+        id: shortLinks.id,
+        slug: shortLinks.slug,
+        nickname: shortLinks.nickname,
+        clickCount: shortLinks.clickCount,
+        isActive: shortLinks.isActive,
+      })
+      .from(shortLinks)
+      .where(ofBrand)
+      .orderBy(desc(shortLinks.clickCount))
+      .limit(opts.topLimit ?? 10),
+    getClickStats(db, { brandId }, opts),
+  ]);
+  return { ...totals!, topLinks, ...stats };
+}
+
+/** The brand's most-used codes in the window, each against the stretch before it. */
+export async function topCodes(db: DB, brandId: string, opts: Required<ClickStatsOpts>, limit: number) {
+  const dates = lastDays(opts.timeZone, opts.days * 2, new Date());
+  const before = startOfDay(opts.timeZone, dates[0]!);
+  const since = startOfDay(opts.timeZone, dates[opts.days]!).toISOString();
+  const clicks = sql<number>`count(*) filter (where ${linkEvents.occurredAt} >= ${since})`.mapWith(Number);
+  const rows = await db
+    .select({
+      id: shortLinks.id,
+      kind: shortLinks.kind,
+      slug: shortLinks.slug,
+      nickname: shortLinks.nickname,
+      clicks,
+      scans: sql<number>`count(*) filter (where ${linkEvents.occurredAt} >= ${since} and ${linkEvents.source} = 'qr')`.mapWith(Number),
+      previous: sql<number>`count(*) filter (where ${linkEvents.occurredAt} < ${since})`.mapWith(Number),
+    })
+    .from(linkEvents)
+    .innerJoin(shortLinks, eq(linkEvents.linkId, shortLinks.id))
+    .where(
+      and(
+        eq(linkEvents.brandId, brandId),
+        gte(linkEvents.occurredAt, before),
+        ...(opts.includeBots ? [] : [eq(linkEvents.isBot, false)]),
+      ),
+    )
+    .groupBy(shortLinks.id)
+    .orderBy(desc(clicks), desc(shortLinks.createdAt))
+    .limit(limit);
+  return rows.filter((r) => r.clicks > 0);
+}
+
+/** Clicks by people on each of these codes for each of the last `days` days. */
+export async function dailyClicks(db: DB, linkIds: string[], days: number, timeZone: string): Promise<Map<string, number[]>> {
+  const dates = lastDays(timeZone, days, new Date());
+  const out = new Map(linkIds.map((id) => [id, dates.map(() => 0)]));
+  if (!linkIds.length) return out;
+  const rows = await db
+    .select({
+      linkId: linkEvents.linkId,
+      day: sql<string>`to_char(${linkEvents.occurredAt} at time zone ${timeZone}, 'YYYY-MM-DD')`,
+      n: count(),
+    })
+    .from(linkEvents)
+    .where(
+      and(
+        inArray(linkEvents.linkId, linkIds),
+        eq(linkEvents.isBot, false),
+        gte(linkEvents.occurredAt, startOfDay(timeZone, dates[0]!)),
+      ),
+    )
+    .groupBy(sql`1, 2`);
+  for (const r of rows) {
+    const at = dates.indexOf(r.day);
+    if (at >= 0) out.get(r.linkId)![at] = r.n;
+  }
+  return out;
+}
+
+/**
+ * Clicks by people inside each window of a campaign. By the clock rather than
+ * stored per click: a window that has begun can only have its end moved, so a
+ * click never changes window afterwards.
+ */
+export async function clicksByWindow(db: DB, linkId: string): Promise<Map<string, number>> {
+  const rows = await db
+    .select({ id: linkDestinationWindows.id, n: count(linkEvents.id) })
+    .from(linkDestinationWindows)
+    .leftJoin(
+      linkEvents,
+      and(
+        eq(linkEvents.linkId, linkDestinationWindows.linkId),
+        eq(linkEvents.isBot, false),
+        gte(linkEvents.occurredAt, linkDestinationWindows.startsAt),
+        lt(linkEvents.occurredAt, linkDestinationWindows.endsAt),
+      ),
+    )
+    .where(eq(linkDestinationWindows.linkId, linkId))
+    .groupBy(linkDestinationWindows.id);
+  return new Map(rows.map((r) => [r.id, r.n]));
 }
 
 /** The brand's default QR design (seeds new links). Null when unset. */

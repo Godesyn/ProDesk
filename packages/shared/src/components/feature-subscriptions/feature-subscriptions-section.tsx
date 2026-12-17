@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Sparkles, CheckCircle2, Ban, CalendarClock } from 'lucide-react';
+import { Sparkles, CheckCircle2, Ban, CalendarClock } from '../icons';
 import { toast } from 'sonner';
 import { toastError } from '../../lib/errors';
 import { checkoutReturnUrls } from '../../lib/url';

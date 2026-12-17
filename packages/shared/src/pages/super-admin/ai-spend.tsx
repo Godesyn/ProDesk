@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Bot } from 'lucide-react';
+import { Bot } from '../../components/icons';
 import { useTRPC } from '../../lib/trpc';
 import { formatDate, formatNumber } from '../../lib/utils';
 import { PageHeader } from '../../components/layout/page-header';

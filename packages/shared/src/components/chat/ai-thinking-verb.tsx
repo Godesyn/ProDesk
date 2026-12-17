@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Lightbulb } from 'lucide-react';
+import { Lightbulb } from '../icons';
 import { randomSpinnerVerb } from '../../lib/spinner-verbs';
 
 const ROTATE_MS = 2800;

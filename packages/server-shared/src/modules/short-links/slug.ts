@@ -4,59 +4,79 @@
  * never claim the same slug, because the redirector resolves a bare `/:slug` with
  * no idea which kind it is (enforced by short_links_slug_lower_idx).
  */
-import { sql } from 'drizzle-orm';
+import { and, gt, inArray, sql } from 'drizzle-orm';
 import type { DB } from '../../db/index.js';
-import { shortLinks } from '../../db/schema.js';
+import { retiredSlugs, shortLinks } from '../../db/schema.js';
+import { RESERVED_SLUGS, randomSlug, slugFormatIssue, slugify } from './slug-format.js';
 
-/** Lowercase alphanumerics and hyphens, no leading/trailing hyphen. */
-export const SLUG_REGEX = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/;
-export const SLUG_MIN = 3;
-export const SLUG_MAX = 60;
+export { slugFormatIssue, slugify };
 
-/** Slugs we keep for our own routes, so a link can never shadow one. */
-export const RESERVED_SLUGS = new Set([
-  'admin', 'api', 'health', 'static', 'assets', 'login', 'signup',
-  'auth', 'dashboard', 'settings', 'profile', 'billing', 'support',
-]);
-
-/** Why this slug is unusable, or null when its FORMAT is fine (not uniqueness). */
-export function slugFormatIssue(slug: string): string | null {
-  if (!SLUG_REGEX.test(slug)) return 'Invalid format';
-  if (slug.length < SLUG_MIN || slug.length > SLUG_MAX) {
-    return `Must be ${SLUG_MIN}-${SLUG_MAX} characters`;
-  }
-  if (RESERVED_SLUGS.has(slug)) return 'Reserved';
-  return null;
-}
-
-/** True when the slug is already taken by ANY short link or campaign. */
-export async function slugTaken(db: DB, slug: string): Promise<boolean> {
-  const [row] = await db
-    .select({ id: shortLinks.id })
-    .from(shortLinks)
-    .where(sql`lower(${shortLinks.slug}) = ${slug.toLowerCase()}`)
-    .limit(1);
-  return !!row;
-}
-
-// Unambiguous base32 alphabet (no look-alike chars) for auto-generated slugs.
-const SLUG_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
+/** A deleted code's slug may still be in print; nobody else gets it this soon. */
+const RETIRED_FOR_MS = 90 * 86_400_000;
 
 /**
- * Generate a random 6-char slug that collides with neither the DB nor slugs
- * already claimed in the current batch. Retries a handful of times.
+ * Which of these are spoken for: in use by any code, or recently given up by a
+ * brand other than `brandId` (a brand may have its own old address back).
  */
-export async function generateUniqueSlug(
-  db: DB,
-  claimed: Set<string> = new Set(),
-): Promise<string> {
-  for (let attempt = 0; attempt < 8; attempt++) {
-    let slug = '';
-    for (let i = 0; i < 6; i++) {
-      slug += SLUG_ALPHABET[Math.floor(Math.random() * SLUG_ALPHABET.length)];
-    }
-    if (claimed.has(slug) || RESERVED_SLUGS.has(slug)) continue;
-    if (!(await slugTaken(db, slug))) return slug;
-  }
-  throw new Error('Could not generate a unique slug');
+export async function takenSlugs(db: DB, slugs: readonly string[], brandId: string | null): Promise<Set<string>> {
+  if (slugs.length === 0) return new Set();
+  const wanted = slugs.map((s) => s.toLowerCase());
+  const lower = sql<string>`lower(${shortLinks.slug})`;
+  const [used, retired] = await Promise.all([
+    db.select({ slug: lower }).from(shortLinks).where(inArray(lower, wanted)),
+    db
+      .select({ slug: retiredSlugs.slug })
+      .from(retiredSlugs)
+      .where(
+        and(
+          inArray(retiredSlugs.slug, wanted),
+          gt(retiredSlugs.retiredAt, new Date(Date.now() - RETIRED_FOR_MS)),
+          ...(brandId ? [sql`${retiredSlugs.brandId} is distinct from ${brandId}::uuid`] : []),
+        ),
+      ),
+  ]);
+  return new Set([...used, ...retired].map((r) => r.slug));
 }
+
+/** True when the slug can't be claimed by `brandId` because someone has it. */
+export async function slugTaken(db: DB, slug: string, brandId: string | null = null): Promise<boolean> {
+  return (await takenSlugs(db, [slug], brandId)).size > 0;
+}
+
+/** Remember whose code this was, for the people still scanning it. */
+export async function retireSlug(db: DB, slug: string, brandId: string): Promise<void> {
+  await db
+    .insert(retiredSlugs)
+    .values({ slug: slug.toLowerCase(), brandId })
+    .onConflictDoUpdate({ target: retiredSlugs.slug, set: { brandId, retiredAt: new Date() } });
+}
+
+/** Free slugs close to a taken one: "menu" for Harbour Café → menu-hc, harbour-menu, menu-2026. */
+export async function suggestSlugs(db: DB, slug: string, brand: { id: string; name: string }): Promise<string[]> {
+  const words = slugify(brand.name).split('-').filter(Boolean);
+  const year = new Date().getFullYear();
+  const ideas = [
+    words.length > 1 ? `${slug}-${words.map((w) => w[0]).join('')}` : null,
+    words[0] ? `${words[0]}-${slug}` : null,
+    `${slug}-${year}`,
+    words[0] ? `${slug}-${words[0]}` : null,
+    `${slug}-2`,
+    `${slug}-3`,
+  ].filter((s): s is string => s !== null && slugFormatIssue(s) === null);
+  const taken = await takenSlugs(db, ideas, brand.id);
+  return [...new Set(ideas)].filter((s) => !taken.has(s)).slice(0, 3);
+}
+
+/** `count` random 6-character slugs, none in use and none in `claimed`. */
+export async function generateUniqueSlugs(db: DB, count: number, claimed: ReadonlySet<string> = new Set()): Promise<string[]> {
+  const found = new Set<string>();
+  for (let attempt = 0; attempt < 8 && found.size < count; attempt++) {
+    const ideas = Array.from({ length: count - found.size }, randomSlug).filter((s) => !claimed.has(s) && !RESERVED_SLUGS.has(s));
+    const taken = await takenSlugs(db, ideas, null);
+    for (const slug of ideas) if (!taken.has(slug)) found.add(slug);
+  }
+  if (found.size < count) throw new Error('Could not generate a unique slug');
+  return [...found];
+}
+
+export const generateUniqueSlug = async (db: DB): Promise<string> => (await generateUniqueSlugs(db, 1))[0]!;

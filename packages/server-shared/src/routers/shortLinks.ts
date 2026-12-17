@@ -1,12 +1,12 @@
 import { z } from 'zod';
 import { httpUrl } from '../lib/http-url.js';
-import { and, arrayContains, eq, or, desc, sql, count, countDistinct, gte, type AnyColumn, type SQL } from 'drizzle-orm';
+import { and, arrayContains, count, desc, eq, inArray, or } from 'drizzle-orm';
 import { TRPCError } from '@trpc/server';
 import { router, protectedProcedure } from '../trpc/trpc.js';
 import {
   shortLinks,
   SHORT_LINK_KINDS,
-  linkEvents,
+  linkDestinationChanges,
   brands,
   users,
   featureSubscriptions,
@@ -31,35 +31,72 @@ import { stripe } from '../modules/stripe/client.js';
 import { retrieveCustomerOrNull } from '../modules/stripe/customer.js';
 import { ensureStripeCustomerForUser } from '../modules/feature-subscriptions/stripe.js';
 import {
+  dailyClicks,
   getBrandDefaultQrConfig,
+  getClickStats,
   getLinkAnalytics,
   listShortLinks,
+  topCodes,
 } from '../modules/short-links/queries.js';
 
 // Keyset cursor helpers live in the shared query module now; re-exported here so
 // the pagination unit test (and any existing importer) keeps its import path.
 export { encodeCursor, decodeCursor } from '../modules/short-links/queries.js';
+import { addDeskApp } from '../modules/desk/apps.js';
+import { addRecord } from '../modules/desk/records.js';
+import { DEFAULT_TIME_ZONE } from '../modules/desk/time-zone.js';
+import { codeLiveEmail } from '../modules/email/addey-emails.js';
+import { sendAddeyEmail } from '../modules/short-links/alerts.js';
 import {
-  generateUniqueSlug,
-  RESERVED_SLUGS,
-  SLUG_REGEX,
-} from '../modules/short-links/slug.js';
+  deleteLink,
+  linkLabel,
+  linkPath,
+  logDestination,
+  shortDestination,
+  switchLinkOff,
+  switchLinkOn,
+  switchLinksOn,
+} from '../modules/short-links/activation.js';
+import { qrConfigSchema } from '../modules/short-links/qr-config.js';
+import { generateUniqueSlugs, slugFormatIssue, slugTaken, suggestSlugs, takenSlugs } from '../modules/short-links/slug.js';
 
 /** Read access: either the editor (`links`) or read-only (`linksViewer`) staff. */
 const LINKS_READ = ['links', 'linksViewer'] as const;
+/** The card and the invoices: a brand's admins, like the rest of its billing. */
+const BILLING = ['payments', 'staffManagement'] as const;
 
-// Slug rules live in modules/short-links/slug.ts — one global namespace shared
-// with campaigns, so both routers validate identically.
-const slugRegex = SLUG_REGEX;
-const reservedSlugs = RESERVED_SLUGS;
+export const BULK_MAX = 500;
 
-const qrConfigSchema = z.object({
-  logoUrl: z.string().url().optional(),
-  foregroundColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
-  backgroundColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
-  cornerStyle: z.enum(['square', 'rounded', 'dots', 'dot', 'extra-rounded']).optional(),
-  dotStyle: z.enum(['square', 'rounded', 'dots', 'classy']).optional(),
-});
+const slugInput = z.string().trim().toLowerCase();
+export const tagsInput = z.array(z.string().trim().min(1).max(30)).max(10);
+
+type Ctx = Parameters<typeof assertBrandAccess>[0];
+
+async function loadLink(ctx: Ctx, id: string) {
+  const [row] = await ctx.db.select().from(shortLinks).where(eq(shortLinks.id, id)).limit(1);
+  if (!row) throw new TRPCError({ code: 'NOT_FOUND', message: 'Short link not found' });
+  return row;
+}
+
+/** Throws unless `brandId` may use this slug for a new code. */
+async function claimSlug(ctx: Ctx, slug: string, brandId: string) {
+  const issue = slugFormatIssue(slug);
+  if (issue) throw new TRPCError({ code: 'BAD_REQUEST', message: `Short link: ${issue}` });
+  if (await slugTaken(ctx.db, slug, brandId)) throw new TRPCError({ code: 'CONFLICT', message: 'Slug already in use' });
+}
+
+const brandTimeZone = async (ctx: Ctx, brandId: string) =>
+  (await ctx.db.select({ zone: brands.timeZone }).from(brands).where(eq(brands.id, brandId)).limit(1))[0]?.zone ?? DEFAULT_TIME_ZONE;
+
+/** Throws unless the brand's owner may have live codes. Switching off is always allowed. */
+async function assertMayGoLive(ctx: Ctx, ownerId: string | null) {
+  if (ownerId && !(await userHasFeature(ctx.db, ownerId, FEATURE_KEYS.URL_SHORTENER))) {
+    throw new TRPCError({
+      code: 'FORBIDDEN',
+      message: 'A short-link subscription is required to activate links. Please subscribe to continue.',
+    });
+  }
+}
 
 /**
  * The brand owner's URL-shortener feature subscription's Stripe ids (most recent
@@ -111,6 +148,7 @@ export const shortLinksRouter = router({
         kind: z.enum(SHORT_LINK_KINDS).optional(),
         // Filter by active state: true=active, false=inactive, omit=all.
         isActive: z.boolean().optional(),
+        state: z.enum(['live', 'draft', 'parked']).optional(),
         limit: z.number().min(1).max(100).default(50),
         // Keyset cursor: base64 of `<createdAt ISO>|<id>` of the last seen row.
         cursor: z.string().optional(),
@@ -120,39 +158,55 @@ export const shortLinksRouter = router({
       await assertBrandAccessAny(ctx, input.brandId, LINKS_READ);
       // Shared query core (keyset pagination on (createdAt, id)) — also used by
       // the AI chatbot's list_short_links tool so the two never drift.
-      return listShortLinks(ctx.db, input.brandId, {
-        search: input.search,
-        kind: input.kind,
-        isActive: input.isActive,
-        limit: input.limit,
-        cursor: input.cursor,
-      });
+      const { brandId, ...opts } = input;
+      const { items, nextCursor } = await listShortLinks(ctx.db, brandId, opts);
+      const week = await dailyClicks(ctx.db, items.map((l) => l.id), 7, await brandTimeZone(ctx, brandId));
+      return { items: items.map((l) => ({ ...l, week: week.get(l.id)! })), nextCursor };
     }),
 
   byId: protectedProcedure
     .input(z.object({ id: z.string().uuid() }))
     .query(async ({ ctx, input }) => {
-      const [row] = await ctx.db.select().from(shortLinks).where(eq(shortLinks.id, input.id));
-      if (!row) throw new Error('Short link not found');
+      const row = await loadLink(ctx, input.id);
       await assertBrandAccessAny(ctx, row.brandId, LINKS_READ);
-      return row;
+      const person = { firstName: users.firstName, lastName: users.lastName };
+      const name = (p?: { firstName: string | null; lastName: string | null } | null) =>
+        [p?.firstName, p?.lastName].filter(Boolean).join(' ') || null;
+      const [[creator], history] = await Promise.all([
+        row.createdByUserId ? ctx.db.select(person).from(users).where(eq(users.id, row.createdByUserId)).limit(1) : [],
+        ctx.db
+          .select({
+            id: linkDestinationChanges.id,
+            url: linkDestinationChanges.destinationUrl,
+            at: linkDestinationChanges.createdAt,
+            by: person,
+          })
+          .from(linkDestinationChanges)
+          .leftJoin(users, eq(linkDestinationChanges.actorUserId, users.id))
+          .where(eq(linkDestinationChanges.linkId, row.id))
+          .orderBy(desc(linkDestinationChanges.createdAt))
+          .limit(20),
+      ]);
+      return { ...row, createdBy: name(creator), history: history.map((h) => ({ ...h, by: name(h.by) })) };
     }),
 
+  /** Can this brand have this short link? With ideas for similar ones if not. */
   checkSlug: protectedProcedure
-    .input(z.object({ slug: z.string().trim().toLowerCase() }))
-    .query(async ({ ctx, input }) => {
-      const { slug } = input;
-      if (!slugRegex.test(slug)) return { available: false, reason: 'Invalid format' };
-      if (slug.length < 3 || slug.length > 60) return { available: false, reason: 'Must be 3-60 characters' };
-      if (reservedSlugs.has(slug)) return { available: false, reason: 'Reserved' };
-
-      const [existing] = await ctx.db
-        .select({ id: shortLinks.id })
-        .from(shortLinks)
-        .where(sql`lower(${shortLinks.slug}) = ${slug}`)
-        .limit(1);
-
-      return { available: !existing };
+    .input(z.object({ slug: slugInput, brandId: z.string().uuid().optional() }))
+    .query(async ({ ctx, input }): Promise<{ available: boolean; reason?: string; suggestions: string[] }> => {
+      const { slug, brandId } = input;
+      if (brandId) await assertBrandAccessAny(ctx, brandId, LINKS_READ);
+      const reason = slugFormatIssue(slug);
+      if (reason) return { available: false, reason, suggestions: [] };
+      if (!(await slugTaken(ctx.db, slug, brandId))) return { available: true, suggestions: [] };
+      const [brand] = brandId
+        ? await ctx.db.select({ name: brands.businessName }).from(brands).where(eq(brands.id, brandId)).limit(1)
+        : [];
+      return {
+        available: false,
+        reason: 'Already taken',
+        suggestions: brand ? await suggestSlugs(ctx.db, slug, { id: brandId!, name: brand.name }) : [],
+      };
     }),
 
   /**
@@ -277,154 +331,140 @@ export const shortLinksRouter = router({
       };
     }),
 
+  /** Always created switched off, and free. Billing starts when it is switched on. */
   create: protectedProcedure
     .input(
       z.object({
         brandId: z.string().uuid(),
-        slug: z.string().trim().toLowerCase(),
+        slug: slugInput,
         destinationUrl: httpUrl(),
         nickname: z.string().trim().min(1),
+        tags: tagsInput.default([]),
         qrConfig: qrConfigSchema.optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
       await assertBrandAccess(ctx, input.brandId, 'links');
-
-      const { slug } = input;
-      if (!slugRegex.test(slug) || slug.length < 3 || slug.length > 60 || reservedSlugs.has(slug)) {
-        throw new Error('Invalid or reserved slug');
-      }
-
-      // Check uniqueness
-      const [existing] = await ctx.db
-        .select({ id: shortLinks.id })
-        .from(shortLinks)
-        .where(sql`lower(${shortLinks.slug}) = ${slug}`)
-        .limit(1);
-      if (existing) throw new Error('Slug already in use');
-
-      // Links are created INACTIVE and free — anyone can create as many as they
-      // like. Billing happens only when a link is ACTIVATED (toggleActive), which
-      // is where the subscription gate now lives. Creating an inactive link never
-      // changes the billable active-link count, so there's no quantity sync here.
+      await claimSlug(ctx, input.slug, input.brandId);
       const [row] = await ctx.db
         .insert(shortLinks)
         .values({
-          brandId: input.brandId,
-          slug,
-          destinationUrl: input.destinationUrl,
-          nickname: input.nickname,
-          qrConfig: input.qrConfig || {},
+          ...input,
+          qrConfig: input.qrConfig ?? {},
           isActive: false,
           disabledAt: new Date(),
           createdByUserId: ctx.user.id,
         })
         .returning();
-
-      return row;
+      await logDestination(ctx.db, row!.id, input.destinationUrl, ctx.user.id);
+      await addDeskApp(ctx.db, input.brandId, 'addey');
+      return row!;
     }),
 
   update: protectedProcedure
     .input(
       z.object({
         id: z.string().uuid(),
-        slug: z.string().trim().toLowerCase().optional(),
+        slug: slugInput.optional(),
         destinationUrl: httpUrl().optional(),
         nickname: z.string().trim().min(1).optional(),
+        tags: tagsInput.optional(),
         qrConfig: qrConfigSchema.optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
-      const [existing] = await ctx.db.select().from(shortLinks).where(eq(shortLinks.id, input.id));
-      if (!existing) throw new Error('Short link not found');
+      const existing = await loadLink(ctx, input.id);
       await assertBrandAccess(ctx, existing.brandId, 'links');
 
       if (input.slug && input.slug !== existing.slug) {
-        const { slug } = input;
-        if (!slugRegex.test(slug) || slug.length < 3 || slug.length > 60 || reservedSlugs.has(slug)) {
-          throw new Error('Invalid or reserved slug');
+        if (existing.firstLiveAt) {
+          throw new TRPCError({
+            code: 'BAD_REQUEST',
+            message: 'This code has been live, so its short link can’t change: printed copies would stop working.',
+          });
         }
-        const [conflict] = await ctx.db
-          .select({ id: shortLinks.id })
-          .from(shortLinks)
-          .where(sql`lower(${shortLinks.slug}) = ${slug}`)
-          .limit(1);
-        if (conflict) throw new Error('Slug already in use');
+        await claimSlug(ctx, input.slug, existing.brandId);
       }
 
+      const { id, ...changes } = input;
+      const moved = !!changes.destinationUrl && changes.destinationUrl !== existing.destinationUrl;
       const [row] = await ctx.db
         .update(shortLinks)
-        .set({
-          slug: input.slug,
-          destinationUrl: input.destinationUrl,
-          nickname: input.nickname,
-          qrConfig: input.qrConfig,
-        })
-        .where(eq(shortLinks.id, input.id))
+        // What we knew about the old page says nothing about the new one.
+        .set({ ...changes, ...(moved ? { failedChecks: 0, failingSince: null, failure: null } : {}) })
+        .where(eq(shortLinks.id, id))
         .returning();
 
-      return row;
+      if (moved) {
+        await logDestination(ctx.db, id, changes.destinationUrl!, ctx.user.id);
+        await addRecord(ctx.db, {
+          brandId: existing.brandId,
+          app: 'addey',
+          kind: 'destination_changed',
+          title: `${linkLabel(row!)} now opens ${shortDestination(changes.destinationUrl!)}`,
+          path: linkPath(row!),
+          actorUserId: ctx.user.id,
+        });
+      }
+      return row!;
     }),
 
   toggleActive: protectedProcedure
     .input(z.object({ id: z.string().uuid(), isActive: z.boolean() }))
     .mutation(async ({ ctx, input }) => {
-      const [existing] = await ctx.db.select().from(shortLinks).where(eq(shortLinks.id, input.id));
-      if (!existing) throw new Error('Short link not found');
+      const existing = await loadLink(ctx, input.id);
       await assertBrandAccess(ctx, existing.brandId, 'links');
-
       const ownerId = await brandOwnerId(ctx.db, existing.brandId);
+      // The UI starts checkout before reaching here; this is the server-side backstop.
+      if (input.isActive) await assertMayGoLive(ctx, ownerId);
 
-      // The billing gate lives here, not on create: creating links is free, but
-      // ACTIVATING one requires URL-shortener entitlement (an active $1/link
-      // subscription, or beta access). Disabling is always allowed. The UI starts
-      // checkout before reaching here, so this is the server-side backstop.
-      if (
-        input.isActive &&
-        ownerId &&
-        !(await userHasFeature(ctx.db, ownerId, FEATURE_KEYS.URL_SHORTENER))
-      ) {
-        throw new TRPCError({
-          code: 'FORBIDDEN',
-          message:
-            'A short-link subscription is required to activate links. Please subscribe to continue.',
-        });
-      }
-
-      // Grandfathering: lock the price the FIRST time a link is switched on and
-      // keep it thereafter, so a later price change only affects links activated
-      // after it. A link re-activated later keeps its original locked price. The
-      // rate depends on the KIND — a campaign locks the campaign tier's price.
-      let billedPriceId = existing.billedPriceId;
-      if (input.isActive && !billedPriceId) {
-        const offer = await getUrlShortenerOffer(ctx.db, existing.kind);
-        billedPriceId = offer?.priceId ?? null;
-      }
-
-      const [row] = await ctx.db
-        .update(shortLinks)
-        .set({
-          isActive: input.isActive,
-          billedPriceId,
-          disabledAt: input.isActive ? null : new Date(),
-        })
-        .where(eq(shortLinks.id, input.id))
-        .returning();
+      const row = await (input.isActive ? switchLinkOn : switchLinkOff)(ctx.db, existing, ctx.user.id);
 
       // Active-link set changed → re-bill the owner (per-price Stripe items).
       if (ownerId) await syncUrlShortenerQuantity(ctx.db, ownerId);
 
+      if (input.isActive && !existing.isActive) {
+        // Not awaited: the code is live whether or not a mail server is quick today.
+        void (async () => {
+          const [price] = row.billedPriceId
+            ? await ctx.db
+                .select({ amount: featureSubscriptionPrices.amount, currency: featureSubscriptionPrices.currency })
+                .from(featureSubscriptionPrices)
+                .where(eq(featureSubscriptionPrices.id, row.billedPriceId))
+            : [];
+          const free = !ownerId || (await isBetaUser(ctx.db, ownerId));
+          const amount =
+            price && !free
+              ? new Intl.NumberFormat('en-AU', { style: 'currency', currency: price.currency }).format(Number(price.amount))
+              : null;
+          await sendAddeyEmail(ctx.db, row.brandId, null, (brand) => codeLiveEmail(brand, row, amount));
+        })().catch((err: unknown) => console.error('[addey] live email failed', err));
+      }
       return row;
+    }),
+
+  /** "Switch all on" after a bulk create. */
+  switchOnMany: protectedProcedure
+    .input(z.object({ brandId: z.string().uuid(), ids: z.array(z.string().uuid()).min(1).max(BULK_MAX) }))
+    .mutation(async ({ ctx, input }) => {
+      await assertBrandAccess(ctx, input.brandId, 'links');
+      const ownerId = await brandOwnerId(ctx.db, input.brandId);
+      await assertMayGoLive(ctx, ownerId);
+      const rows = await ctx.db
+        .select()
+        .from(shortLinks)
+        .where(and(eq(shortLinks.brandId, input.brandId), inArray(shortLinks.id, input.ids)));
+      const switchedOn = await switchLinksOn(ctx.db, rows, ctx.user.id);
+      if (ownerId) await syncUrlShortenerQuantity(ctx.db, ownerId);
+      return { switchedOn };
     }),
 
   remove: protectedProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
-      const [existing] = await ctx.db.select().from(shortLinks).where(eq(shortLinks.id, input.id));
-      if (!existing) throw new Error('Short link not found');
+      const existing = await loadLink(ctx, input.id);
       await assertBrandAccess(ctx, existing.brandId, 'links');
-
-      await ctx.db.delete(shortLinks).where(eq(shortLinks.id, input.id));
+      await deleteLink(ctx.db, existing, ctx.user.id);
 
       // One fewer active link → prorate the owner's subscription quantity down.
       const ownerId = await brandOwnerId(ctx.db, existing.brandId);
@@ -434,108 +474,89 @@ export const shortLinksRouter = router({
     }),
 
   /**
-   * Create many links at once (the Bulk-create screen). Validates each row
-   * independently: invalid/duplicate rows are reported, valid ones are inserted.
-   * Creation is free and ungated. Links are created INACTIVE — the user activates
-   * the ones they want, which is what drives billing (see toggleActive).
+   * Create many links at once. Rows that can't be used are reported and the rest
+   * are created, switched off and free.
    */
   bulkCreate: protectedProcedure
     .input(
       z.object({
         brandId: z.string().uuid(),
+        qrConfig: qrConfigSchema.optional(),
         items: z
           .array(
             z.object({
               destinationUrl: z.string().trim(),
               nickname: z.string().trim().optional(),
-              slug: z.string().trim().toLowerCase().optional(),
+              slug: slugInput.optional(),
             }),
           )
           .min(1)
-          .max(200),
+          .max(BULK_MAX),
       }),
     )
     .mutation(async ({ ctx, input }) => {
       await assertBrandAccess(ctx, input.brandId, 'links');
 
-      // No billing gate on create — bulk rows are created INACTIVE and free.
-      // Billing happens only when links are activated (toggleActive). ownerId is
-      // kept for the quantity sync below.
-      const ownerId = await brandOwnerId(ctx.db, input.brandId);
-
-      const created: (typeof shortLinks.$inferSelect)[] = [];
-      const errors: { row: number; destinationUrl: string; error: string }[] =
-        [];
-      // Track slugs claimed within THIS batch to avoid intra-batch collisions.
+      const asked = input.items.flatMap((i) => (i.slug ? [i.slug] : []));
+      const taken = await takenSlugs(ctx.db, asked, input.brandId);
       const claimed = new Set<string>();
+      const seen = new Set<string>();
+      const errors: { row: number; destinationUrl: string; error: string }[] = [];
+      const good: { destinationUrl: string; nickname: string; slug: string | null }[] = [];
 
-      for (let i = 0; i < input.items.length; i++) {
-        const item = input.items[i];
-        try {
-          const url = item.destinationUrl;
-          // Minimal URL sanity check (mirrors the create() zod url()).
-          if (!/^https?:\/\/.+\..+/i.test(url)) {
-            throw new Error('Invalid destination URL');
-          }
-
-          let slug = item.slug;
-          if (slug) {
-            if (
-              !slugRegex.test(slug) ||
-              slug.length < 3 ||
-              slug.length > 60 ||
-              reservedSlugs.has(slug) ||
-              claimed.has(slug)
-            ) {
-              throw new Error('Invalid, reserved or duplicate slug');
-            }
-            const [conflict] = await ctx.db
-              .select({ id: shortLinks.id })
-              .from(shortLinks)
-              .where(sql`lower(${shortLinks.slug}) = ${slug}`)
-              .limit(1);
-            if (conflict) throw new Error('Slug already in use');
-          } else {
-            slug = await generateUniqueSlug(ctx.db, claimed);
-          }
-          claimed.add(slug);
-
-          const [row] = await ctx.db
-            .insert(shortLinks)
-            .values({
-              brandId: input.brandId,
-              slug,
-              destinationUrl: url,
-              nickname: item.nickname?.trim() || url.replace(/^https?:\/\//, ''),
-              isActive: false,
-              disabledAt: new Date(),
-              createdByUserId: ctx.user.id,
-            })
-            .returning();
-          created.push(row);
-        } catch (e) {
-          errors.push({
-            row: i,
-            destinationUrl: item.destinationUrl,
-            error: e instanceof Error ? e.message : 'Failed',
-          });
+      input.items.forEach((item, row) => {
+        const nickname = item.nickname || item.destinationUrl.replace(/^https?:\/\/(www\.)?/i, '').replace(/\/$/, '');
+        const key = `${nickname.toLowerCase()}|${item.destinationUrl}`;
+        const error = !httpUrl().safeParse(item.destinationUrl).success || !/\..+/.test(item.destinationUrl)
+          ? 'Invalid URL'
+          : item.slug && slugFormatIssue(item.slug)
+            ? `Short link: ${slugFormatIssue(item.slug)}`
+            : item.slug && (taken.has(item.slug) || claimed.has(item.slug))
+              ? 'Short link taken'
+              : !item.slug && seen.has(key)
+                ? 'Duplicate'
+                : null;
+        if (error) {
+          errors.push({ row, destinationUrl: item.destinationUrl, error });
+          return;
         }
-      }
+        seen.add(key);
+        if (item.slug) claimed.add(item.slug);
+        good.push({ destinationUrl: item.destinationUrl, nickname, slug: item.slug ?? null });
+      });
 
-      // Sync once — bulk rows are inactive, so quantity is unchanged, but keep
-      // the call for correctness if defaults ever change.
-      if (ownerId && created.length) {
-        await syncUrlShortenerQuantity(ctx.db, ownerId);
-      }
+      if (!good.length) return { created: [], errors, createdCount: 0 };
 
+      const spare = await generateUniqueSlugs(ctx.db, good.filter((g) => !g.slug).length, claimed);
+      // One timestamp for the batch would leave the list in no particular order;
+      // a millisecond apart keeps it in the order it was pasted.
+      const now = Date.now();
+      const created = await ctx.db.transaction(async (tx) => {
+        const rows = await tx
+          .insert(shortLinks)
+          .values(
+            good.map((g, i) => ({
+              ...g,
+              slug: g.slug ?? spare.pop()!,
+              brandId: input.brandId,
+              qrConfig: input.qrConfig ?? {},
+              isActive: false,
+              disabledAt: new Date(now),
+              createdAt: new Date(now - i),
+              createdByUserId: ctx.user.id,
+            })),
+          )
+          .returning();
+        await tx
+          .insert(linkDestinationChanges)
+          .values(rows.map((r) => ({ linkId: r.id, destinationUrl: r.destinationUrl!, actorUserId: ctx.user.id })));
+        return rows;
+      });
+      await addDeskApp(ctx.db, input.brandId, 'addey');
       return { created, errors, createdCount: created.length };
     }),
 
-  /**
-   * Click analytics for the Links dashboard, aggregated from each link's
-   * `clickCount` (incremented by the redirector). Owner/brand-scoped totals plus
-   * the top links, then the windowed event-based series and breakdowns.
-   */
+  /** Click analytics across every code of a brand. */
   analytics: protectedProcedure
     .input(
       z.object({
@@ -549,20 +570,17 @@ export const shortLinksRouter = router({
     )
     .query(async ({ ctx, input }) => {
       await assertBrandAccessAny(ctx, input.brandId, LINKS_READ);
+      const opts = { days: input.days, includeBots: input.includeBots, timeZone: await brandTimeZone(ctx, input.brandId) };
       // Shared analytics core — the AI chatbot's get_link_analytics tool returns
       // a subset of this same computation, so the numbers can't diverge.
-      return getLinkAnalytics(ctx.db, input.brandId, {
-        days: input.days,
-        includeBots: input.includeBots,
-      });
+      const [stats, top] = await Promise.all([
+        getLinkAnalytics(ctx.db, input.brandId, opts),
+        topCodes(ctx.db, input.brandId, opts, 10),
+      ]);
+      return { ...stats, top };
     }),
 
-  /**
-   * Per-link windowed analytics for the link detail drill-down: a gap-filled
-   * daily series plus device / OS / browser / country / referrer / source
-   * breakdowns from `link_events`, scoped to one link. Mirrors the aggregate
-   * `analytics` procedure but filtered by `linkId`.
-   */
+  /** The same for one code, plus its all-time total. */
   linkAnalytics: protectedProcedure
     .input(
       z.object({
@@ -572,93 +590,14 @@ export const shortLinksRouter = router({
       }),
     )
     .query(async ({ ctx, input }) => {
-      // Resolve the owning brand and gate access on it.
-      const [link] = await ctx.db
-        .select({ brandId: shortLinks.brandId, clickCount: shortLinks.clickCount })
-        .from(shortLinks)
-        .where(eq(shortLinks.id, input.linkId))
-        .limit(1);
-      if (!link) {
-        throw new TRPCError({ code: 'NOT_FOUND', message: 'Link not found' });
-      }
+      const link = await loadLink(ctx, input.linkId);
       await assertBrandAccessAny(ctx, link.brandId, LINKS_READ);
-
-      const since = new Date(Date.now() - input.days * 86_400_000);
-      const evScope = [
-        eq(linkEvents.linkId, input.linkId),
-        gte(linkEvents.occurredAt, since),
-      ];
-      if (!input.includeBots) evScope.push(eq(linkEvents.isBot, false));
-
-      const dayExpr = sql<string>`to_char(date_trunc('day', ${linkEvents.occurredAt}), 'YYYY-MM-DD')`;
-      const seriesRows = await ctx.db
-        .select({
-          day: dayExpr,
-          clicks: count(),
-          unique: countDistinct(linkEvents.ipHash),
-        })
-        .from(linkEvents)
-        .where(and(...evScope))
-        .groupBy(dayExpr)
-        .orderBy(dayExpr);
-
-      const byDay = new Map(
-        seriesRows.map((r) => [
-          r.day,
-          { clicks: Number(r.clicks), unique: Number(r.unique) },
-        ]),
+      const stats = await getClickStats(
+        ctx.db,
+        { brandId: link.brandId, linkId: link.id },
+        { days: input.days, includeBots: input.includeBots, timeZone: await brandTimeZone(ctx, link.brandId) },
       );
-      const series: { day: string; clicks: number; unique: number }[] = [];
-      for (let i = input.days - 1; i >= 0; i--) {
-        const d = new Date(Date.now() - i * 86_400_000)
-          .toISOString()
-          .slice(0, 10);
-        series.push({ day: d, clicks: 0, unique: 0, ...byDay.get(d) });
-      }
-
-      const breakdown = async (col: AnyColumn | SQL, fallback: string) => {
-        const keyExpr = sql<string>`coalesce(nullif(${col}, ''), ${fallback})`;
-        const rows = await ctx.db
-          .select({ key: keyExpr, n: count() })
-          .from(linkEvents)
-          .where(and(...evScope))
-          .groupBy(sql`1`)
-          .orderBy(desc(count()))
-          .limit(8);
-        return rows.map((r) => ({ key: r.key, n: Number(r.n) }));
-      };
-
-      const [byDevice, byOs, byBrowser, byCountry, byReferrer, bySource, [totals]] =
-        await Promise.all([
-          breakdown(linkEvents.device, 'other'),
-          breakdown(linkEvents.os, 'Unknown'),
-          breakdown(linkEvents.browser, 'Unknown'),
-          breakdown(linkEvents.country, 'Unknown'),
-          breakdown(linkEvents.referrerHost, 'Direct / none'),
-          breakdown(linkEvents.source, 'link'),
-          ctx.db
-            .select({
-              clicks: count(),
-              unique: countDistinct(linkEvents.ipHash),
-            })
-            .from(linkEvents)
-            .where(and(...evScope)),
-        ]);
-
-      return {
-        days: input.days,
-        totalClicks: Number(link.clickCount),
-        windowClicks: Number(totals?.clicks ?? 0),
-        uniqueVisitors: Number(totals?.unique ?? 0),
-        includeBots: input.includeBots,
-        series,
-        byDevice,
-        byOs,
-        byBrowser,
-        byCountry,
-        byReferrer,
-        bySource,
-      };
+      return { totalClicks: link.clickCount, ...stats };
     }),
 
   /* ── Settings: per-brand default QR design ─────────────────────────────── */
@@ -694,7 +633,7 @@ export const shortLinksRouter = router({
   paymentMethod: protectedProcedure
     .input(z.object({ brandId: z.string().uuid() }))
     .query(async ({ ctx, input }) => {
-      await assertBrandAccess(ctx, input.brandId, 'payments');
+      await assertBrandAccessAny(ctx, input.brandId, BILLING);
       if (!stripe) return null;
       const ownerId = await brandOwnerId(ctx.db, input.brandId);
       if (!ownerId) return null;
@@ -734,7 +673,7 @@ export const shortLinksRouter = router({
   invoices: protectedProcedure
     .input(z.object({ brandId: z.string().uuid() }))
     .query(async ({ ctx, input }) => {
-      await assertBrandAccess(ctx, input.brandId, 'payments');
+      await assertBrandAccessAny(ctx, input.brandId, BILLING);
       if (!stripe) return [];
       const ownerId = await brandOwnerId(ctx.db, input.brandId);
       if (!ownerId) return [];
@@ -764,7 +703,7 @@ export const shortLinksRouter = router({
   createSetupIntent: protectedProcedure
     .input(z.object({ brandId: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
-      await assertBrandAccess(ctx, input.brandId, 'payments');
+      await assertBrandAccessAny(ctx, input.brandId, BILLING);
       if (!stripe)
         throw new TRPCError({ code: 'PRECONDITION_FAILED', message: 'Stripe not configured' });
       const ownerId = await brandOwnerId(ctx.db, input.brandId);
@@ -783,7 +722,7 @@ export const shortLinksRouter = router({
   setDefaultPaymentMethod: protectedProcedure
     .input(z.object({ brandId: z.string().uuid(), paymentMethodId: z.string() }))
     .mutation(async ({ ctx, input }) => {
-      await assertBrandAccess(ctx, input.brandId, 'payments');
+      await assertBrandAccessAny(ctx, input.brandId, BILLING);
       if (!stripe)
         throw new TRPCError({ code: 'PRECONDITION_FAILED', message: 'Stripe not configured' });
       const ownerId = await brandOwnerId(ctx.db, input.brandId);

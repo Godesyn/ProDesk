@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { RotateCcw } from 'lucide-react';
+import { RotateCcw } from '../../components/icons';
 import { useTRPC } from '../../lib/trpc';
 import { toastError } from '../../lib/errors';
 import { cn } from '../../lib/utils';

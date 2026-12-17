@@ -8,7 +8,7 @@ import {
   Lock,
   Bot,
   type LucideIcon,
-} from 'lucide-react';
+} from '../../components/icons';
 
 export type ChatIdentityType = 'agency' | 'brand' | 'contractor' | 'platformAdmin' | 'user';
 

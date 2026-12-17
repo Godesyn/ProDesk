@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { ArrowDown, ArrowUp, Unplug } from 'lucide-react';
+import { ArrowDown, ArrowUp, Unplug } from '../../../components/icons';
 import type { RouterOutputs } from '@server/trpc/router';
 import { useTRPC } from '../../../lib/trpc';
 import { getErrorMessage, toastError } from '../../../lib/errors';

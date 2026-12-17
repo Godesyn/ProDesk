@@ -1,5 +1,5 @@
 import { useEffect, useState, type DragEvent } from 'react';
-import { CalendarDays, ChevronDown, ChevronRight } from 'lucide-react';
+import { CalendarDays, ChevronDown, ChevronRight } from '../../components/icons';
 import { toast } from 'sonner';
 import { formatCurrency, formatDate, cn, initialsOf } from '../../lib/utils';
 import {

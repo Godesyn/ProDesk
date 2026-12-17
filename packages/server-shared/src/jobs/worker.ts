@@ -1,7 +1,11 @@
 import { Worker } from 'bullmq';
 import { and, eq, gt, desc, asc, sql } from 'drizzle-orm';
 import { betaQueue, connection, payoutQueue, kanbanQueue, pendingPurchasesQueue, shortLinksQueue, outreachQueue, redis } from './queues.js';
-import { purgeExpiredDisabledLinks } from '../modules/short-links/cleanup.js';
+import { purgeExpiredDisabledLinks, warnBeforePurge } from '../modules/short-links/cleanup.js';
+import { checkLiveDestinations } from '../modules/short-links/health.js';
+import { announceCampaignSwitches, announceMilestones, sendWeeklySummaries } from '../modules/short-links/announce.js';
+import { announceLiveCampaigns, remindToInstall, sendMonthlySummaries } from '../modules/signatures/announce.js';
+import { deliverSteps } from '../modules/signatures/steps.js';
 import { runCapFanout, type CapPolicy } from '../modules/outreach/caps.js';
 import { reconcileUnprocessedEvents, trimOldEvents } from '../modules/outreach/webhook.js';
 import { retryUnpushedSuppressions } from '../modules/outreach/suppression.js';
@@ -39,10 +43,10 @@ import {
   supportTicketComments,
 } from '../db/schema.js';
 import { sendEmail, getUnsubscribeUrl } from '../modules/email/mailer.js';
+import { sendTeamInvite } from '../modules/email/team-invite.js';
 import { templates } from '../modules/email/templates.js';
 import {
   agencyBranding,
-  brandBranding,
   PRODESK_BRANDING,
   appBaseUrl,
   chatBaseUrl,
@@ -155,30 +159,13 @@ const emailWorker = new Worker(
             .limit(1)
         )[0];
         if (!s) return;
-        const agency = s.agencyId
-          ? (
-              await db
-                .select()
-                .from(agencies)
-                .where(eq(agencies.id, s.agencyId))
-                .limit(1)
-            )[0]
-          : null;
-        const brand = s.brandId
-          ? (
-              await db
-                .select()
-                .from(brands)
-                .where(eq(brands.id, s.brandId))
-                .limit(1)
-            )[0]
-          : null;
-        const orgName = agency?.businessName ?? brand?.businessName ?? 'a team';
-        const branding = agency
-          ? agencyBranding(agency)
-          : brand
-            ? brandBranding(brand)
-            : undefined;
+        if (s.brandId) {
+          await sendTeamInvite(db, s, origin);
+          break;
+        }
+        const [agency] = s.agencyId
+          ? await db.select().from(agencies).where(eq(agencies.id, s.agencyId)).limit(1)
+          : [];
         // Signed invite link: signing up (or signing in) through it links + activates
         // this staff seat and drops the user into the staff workspace (auth.redeemInvite).
         const staffToken = await signInviteToken({
@@ -190,12 +177,16 @@ const emailWorker = new Worker(
           to: s.email,
           channel: 'staff_invite',
           ...templates.staffInvite({
-            orgName,
+            orgName: agency?.businessName ?? 'a team',
             signupUrl: `${emailBaseUrl(origin)}/signup?invite=${staffToken}`,
-            agencyDetails: branding,
+            agencyDetails: agency ? agencyBranding(agency) : undefined,
             unsubscribeUrl: getUnsubscribeUrl('staff_invite', s.email),
           }),
         });
+        break;
+      }
+      case 'signature-steps': {
+        await deliverSteps(db, job.data as Parameters<typeof deliverSteps>[1]);
         break;
       }
       case 'connection-request': {
@@ -1253,13 +1244,27 @@ attachWorkerLogging(new Worker(
   { connection },
 ), 'pending-purchases');
 
-/* ── Short-links worker — daily sweep of expired parked links (>=30 days) ──── */
+/* ── Short-links worker — parked links, broken pages, and what to tell people ── */
 attachWorkerLogging(new Worker(
   'short-links',
   async (job) => {
     if (job.name === 'cleanup') {
-      const result = await purgeExpiredDisabledLinks(db);
+      const result = { ...(await purgeExpiredDisabledLinks(db)), ...(await warnBeforePurge(db)) };
       console.log('[short-links] cleanup', result);
+    }
+    // One at a time on purpose: each is safe to repeat, and if one fails the next
+    // run, five minutes later, picks up what it missed.
+    if (job.name === 'tick') {
+      const down = await checkLiveDestinations(db);
+      const told = {
+        switches: await announceCampaignSwitches(db),
+        milestones: await announceMilestones(db),
+        summaries: await sendWeeklySummaries(db),
+        signatureCampaigns: await announceLiveCampaigns(db),
+        installReminders: await remindToInstall(db),
+        signatureSummaries: await sendMonthlySummaries(db),
+      };
+      if (down.down || Object.values(told).some(Boolean)) console.log('[short-links] tick', { ...down, ...told });
     }
   },
   { connection },
@@ -1593,6 +1598,15 @@ await shortLinksQueue.add(
   'cleanup',
   {},
   { repeat: { pattern: '0 3 * * *' }, jobId: 'short-links-cleanup' },
+);
+
+// Every 5 minutes: is the page behind each live code up, and did anything happen
+// (a campaign changed page, a code passed 1,000 clicks) that people want to hear?
+// SigKitt's reminders and news ride along: they're the same kind of work.
+await shortLinksQueue.add(
+  'tick',
+  {},
+  { repeat: { pattern: '*/5 * * * *' }, jobId: 'short-links-tick' },
 );
 
 // Outreach reconcile, every 15 minutes — retries webhook events that were

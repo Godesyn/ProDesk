@@ -1,4 +1,4 @@
-import { CheckCircle2 } from 'lucide-react';
+import { CheckCircle2 } from './icons';
 import { cn } from '../lib/utils';
 import { type UploadProgress } from '../lib/storage';
 

@@ -1,4 +1,4 @@
-import { Check, Heart } from 'lucide-react';
+import { Check, Heart } from '../../components/icons';
 import { SERVICE_TYPE_DISPLAY_NAME, type ServiceType } from '@server/lib/service-type';
 import { AppItemCard } from '../../components/ui/app-item-card';
 import { servicePriceSummary } from './pricing';

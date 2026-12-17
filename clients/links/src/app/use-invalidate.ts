@@ -45,6 +45,9 @@ export function useLinksInvalidate() {
     trpc.shortLinks.analytics.pathFilter(),
     // entitled/activeCount drive the pay-on-enable gate and the billing screen.
     trpc.shortLinks.entitlement.pathFilter(),
+    // The numbers above the list and in the menu, and the finished drafts.
+    trpc.addey.overview.pathFilter(),
+    trpc.addey.drafts.pathFilter(),
   ];
 
   return {
@@ -96,10 +99,11 @@ export function useLinksInvalidate() {
       drop(
         trpc.brands.mine.pathFilter(),
         trpc.shortLinks.defaultQrConfig.pathFilter(),
+        trpc.addey.settings.pathFilter(),
       ),
 
     /** Staff was invited/removed or had permissions changed. */
     afterTeamChange: () =>
-      drop(trpc.staff.list.pathFilter(), trpc.auth.me.pathFilter()),
+      drop(trpc.staff.list.pathFilter(), trpc.auth.me.pathFilter(), trpc.addey.settings.pathFilter()),
   };
 }

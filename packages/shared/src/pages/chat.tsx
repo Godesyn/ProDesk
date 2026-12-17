@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useLocation } from 'wouter';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Expand, MessageSquare, X } from 'lucide-react';
+import { Expand, MessageSquare, X } from '../components/icons';
 import { useTRPC } from '../lib/trpc';
 import { supabase } from '../lib/supabase';
 import { subscribeResilient } from '../lib/resilient-channel';

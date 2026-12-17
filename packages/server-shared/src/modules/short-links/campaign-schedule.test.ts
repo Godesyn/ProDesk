@@ -5,6 +5,8 @@ import {
   resolveCampaignDestination,
   windowContains,
   type ScheduleWindow,
+  gapsBetween,
+  makeRoom,
 } from './campaign-schedule.js';
 
 const at = (iso: string) => new Date(iso);
@@ -155,5 +157,46 @@ describe('nextScheduleChange', () => {
   it('returns null once every window is in the past', () => {
     expect(nextScheduleChange([NEW_YEAR], at('2028-01-01T00:00:00Z'))).toBeNull();
     expect(nextScheduleChange([], at('2027-01-01T00:00:00Z'))).toBeNull();
+  });
+});
+
+describe('makeRoom', () => {
+  const w = (name: string, from: string, to: string) => ({ name, startsAt: new Date(from), endsAt: new Date(to) });
+  const days = (x: { startsAt: Date; endsAt: Date } | null | undefined) => x && [x.startsAt.toISOString().slice(0, 10), x.endsAt.toISOString().slice(0, 10)];
+  const winter = w('winter', '2026-06-01', '2026-09-04');
+  const summer = w('summer', '2026-12-01', '2027-03-01');
+
+  it('ends the earlier window early, or starts the new one after it', () => {
+    const { wins, waits } = makeRoom(w('spring', '2026-09-01', '2026-11-01'), [winter, summer]);
+    expect(wins!.map(days)).toEqual([['2026-06-01', '2026-09-01'], days(summer)]);
+    expect(days(waits)).toEqual(['2026-09-04', '2026-11-01']);
+  });
+
+  it('pushes back a later window it runs into', () => {
+    const { wins, waits } = makeRoom(w('spring', '2026-10-01', '2026-12-20'), [winter, summer]);
+    expect(wins!.map(days)).toEqual([days(winter), ['2026-12-20', '2027-03-01']]);
+    expect(days(waits)).toEqual(['2026-10-01', '2026-12-01']);
+  });
+
+  it('never wipes out a window to make room', () => {
+    expect(makeRoom(w('all year', '2026-05-01', '2027-04-01'), [winter]).wins).toBeNull();
+  });
+
+  it('cannot wait when nothing would be left of it', () => {
+    expect(makeRoom(w('spring', '2026-07-01', '2026-08-01'), [winter]).waits).toBeNull();
+  });
+
+  it('leaves windows that only touch alone', () => {
+    const { wins, waits } = makeRoom(w('spring', '2026-09-04', '2026-12-01'), [winter, summer]);
+    expect(wins!.map(days)).toEqual([days(winter), days(summer)]);
+    expect(days(waits)).toEqual(['2026-09-04', '2026-12-01']);
+  });
+});
+
+describe('gapsBetween', () => {
+  it('finds the stretches nobody planned, in order', () => {
+    const at = (from: string, to: string) => ({ startsAt: new Date(from), endsAt: new Date(to) });
+    const gaps = gapsBetween([at('2026-05-01', '2026-06-01'), at('2026-01-01', '2026-02-01'), at('2026-02-01', '2026-03-01')]);
+    expect(gaps).toEqual([at('2026-03-01', '2026-05-01')]);
   });
 });

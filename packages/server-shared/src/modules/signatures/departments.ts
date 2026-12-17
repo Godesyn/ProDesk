@@ -8,7 +8,8 @@
  * Lives outside routers/signatures.ts so it can be unit-tested directly — the
  * copy is exactly the kind of thing that silently rots as columns are added.
  */
-import type { brandKits } from '../../db/schema.js';
+import { sql, type SQL } from 'drizzle-orm';
+import { brandKits } from '../../db/schema.js';
 import type { CombinedBrandKit } from './brand-kit-view.js';
 
 type BrandKitRow = typeof brandKits.$inferSelect;
@@ -72,6 +73,7 @@ export function mintDepartmentSlug(
  *   • renderedIconUrls — a cache keyed by the colours the icons were baked in. It
  *     MUST regenerate, or a recoloured copy renders its social icons in the
  *     source's colours.
+ *   • designChangedAt / undo — the source's history, about the people in it.
  */
 export const DEPARTMENT_COPY_EXCLUDED = new Set([
   'id',
@@ -83,6 +85,8 @@ export const DEPARTMENT_COPY_EXCLUDED = new Set([
   'isDefault',
   'sortOrder',
   'renderedIconUrls',
+  'designChangedAt',
+  'undo',
 ]);
 
 /**
@@ -118,4 +122,16 @@ export function cloneDepartmentDesign(
   out.secondaryColor = resolved.secondaryColor;
   out.fontFamily = resolved.fontFamily;
   return out;
+}
+
+/** Kit fields that go by another name in a design. */
+const DESIGN_NAMES: Record<string, string> = { name: 'company', brandDisplayName: 'company', defaultTemplate: 'template' };
+
+/**
+ * SigKitt keeps what it changes in `design`, on top of the kit's own columns. When
+ * another screen saves a column, that is the newer choice, so the design lets go of it.
+ */
+export function designWithout(saved: Record<string, unknown>): SQL {
+  const fields = Object.keys(saved).map((field) => sql`${DESIGN_NAMES[field] ?? field}`);
+  return sql`nullif(${brandKits.design} - array[${sql.join(fields, sql`, `)}]::text[], '{}'::jsonb)`;
 }

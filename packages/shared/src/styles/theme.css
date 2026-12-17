@@ -150,6 +150,20 @@
   }
 }
 
+/* How long is left of something that moves on by itself. */
+@keyframes pd-fill {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+/* A strip whose contents are there twice, so it can slide past without a seam. */
+@keyframes pd-marquee {
+  to {
+    transform: translateX(-50%);
+  }
+}
+
 @layer utilities {
   .pd-progress-bar {
     position: absolute;

@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { MailCheck } from 'lucide-react';
+import { MailCheck } from '../components/icons';
 import { toast } from 'sonner';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useCurrentUser, signOut } from '../auth/auth-context';

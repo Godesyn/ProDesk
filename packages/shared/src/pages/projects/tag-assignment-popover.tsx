@@ -1,5 +1,5 @@
 import { useState, useMemo } from 'react';
-import { Plus, Check, Search, X, Pencil, Trash2 } from 'lucide-react';
+import { Plus, Check, Search, X, Pencil, Trash2 } from '../../components/icons';
 import { Popover } from '../../components/ui/popover';
 import { useConfirm } from '../../components/ui/confirm-dialog';
 import { cn } from '../../lib/utils';

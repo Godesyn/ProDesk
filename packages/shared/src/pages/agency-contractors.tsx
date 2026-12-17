@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Briefcase, Plus, MoreHorizontal, UserMinus, Globe, Linkedin, FileText } from 'lucide-react';
+import { Briefcase, Plus, MoreHorizontal, UserMinus, Globe, Linkedin, FileText } from '../components/icons';
 import { toast } from 'sonner';
 import { toastError } from '../lib/errors';
 import { useTRPC } from '../lib/trpc';

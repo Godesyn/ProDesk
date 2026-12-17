@@ -33,7 +33,7 @@ import {
   Send,
   Sparkles,
   X,
-} from 'lucide-react';
+} from '../components/icons';
 import { useQuery } from '@tanstack/react-query';
 import { cn, formatPrice } from '../lib/utils';
 import { useTRPC } from '../lib/trpc';

@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, Check, ShoppingCart, Zap, Share2 } from 'lucide-react';
+import { ArrowLeft, Check, ShoppingCart, Zap, Share2 } from '../../components/icons';
 import { toast } from 'sonner';
 import { useTRPC } from '../../lib/trpc';
 import { Dialog, DialogContent } from '../../components/ui/dialog';

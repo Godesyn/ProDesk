@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { Copy, Gift, Users } from 'lucide-react';
+import { Copy, Gift, Users } from '../../components/icons';
 import { toast } from 'sonner';
 import { useTRPC } from '../../lib/trpc';
 import { useActiveContext } from '../../hooks/use-active-context';

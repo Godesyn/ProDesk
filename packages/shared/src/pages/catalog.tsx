@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Package, Plus, Search, ArrowUpDown, ListOrdered, Pencil, ChevronDown } from 'lucide-react';
+import { Package, Plus, Search, ArrowUpDown, ListOrdered, Pencil, ChevronDown } from '../components/icons';
 import { useTRPC } from '../lib/trpc';
 import { useActiveContext } from '../hooks/use-active-context';
 import { useIsMobile } from '../hooks/use-is-mobile';

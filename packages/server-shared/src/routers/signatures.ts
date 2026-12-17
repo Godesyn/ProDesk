@@ -55,6 +55,7 @@ import { storagePut } from '../modules/signatures/storage.js';
 import { recordBrandAsset, fileNameFromUrl, fileTypeFromName } from '../modules/locker/record.js';
 import {
   cloneDepartmentDesign,
+  designWithout,
   mintDepartmentSlug,
 } from '../modules/signatures/departments.js';
 import {
@@ -76,6 +77,9 @@ import {
 } from '../modules/feature-subscriptions/entitlements.js';
 import { FEATURE_KEYS } from '../modules/feature-subscriptions/feature-keys.js';
 import { stripe } from '../modules/stripe/client.js';
+import { addDeskApp } from '../modules/desk/apps.js';
+import { addRecord } from '../modules/desk/records.js';
+import { teamPage } from './sigkitt/team-page.js';
 
 // ─── Input schemas (mirror the Manus export's field set) ─────────────────────
 
@@ -281,36 +285,6 @@ async function resolveBrandSlug(
   if (!dept)
     throw new TRPCError({ code: 'NOT_FOUND', message: 'Department not found' });
   return dept;
-}
-
-/**
- * Shared tail for the public share endpoints: given a resolved brand-kit id and
- * its parent tenant brand, return that DEPARTMENT's combined design + the
- * brand's active members.
- *
- * Members are brand-level and shared by every department (one person, one seat,
- * many possible signature designs), so the roster doesn't narrow with the
- * department — only the design around it changes.
- */
-async function buildShareResponse(
-  ctx: Context,
-  signatureBrandId: string,
-  brandId: string,
-) {
-  const brand = await loadCombinedBrandKitById(ctx.db, signatureBrandId);
-  if (!brand)
-    throw new TRPCError({ code: 'NOT_FOUND', message: 'Brand not found' });
-  const members = await ctx.db
-    .select()
-    .from(signatureMembers)
-    .where(
-      and(
-        eq(signatureMembers.brandId, brandId),
-        eq(signatureMembers.isActive, true),
-      ),
-    )
-    .orderBy(signatureMembers.fullName);
-  return { brand, members };
 }
 
 /**
@@ -727,12 +701,10 @@ export const signaturesRouter = router({
           { colors: brand?.colors ?? null, typography: brand?.typography ?? null },
         );
 
-        if (Object.keys(kitPatch).length) {
-          await ctx.db
-            .update(brandKits)
-            .set(kitPatch)
-            .where(eq(brandKits.id, sbId));
-        }
+        await ctx.db
+          .update(brandKits)
+          .set({ ...kitPatch, design: designWithout(input.data) })
+          .where(eq(brandKits.id, sbId));
         if (Object.keys(brandPatch).length) {
           await ctx.db
             .update(brands)
@@ -904,12 +876,10 @@ export const signaturesRouter = router({
           kit.isDefault,
         );
 
-        if (Object.keys(kitPatch).length) {
-          await ctx.db
-            .update(brandKits)
-            .set(kitPatch)
-            .where(eq(brandKits.id, kit.id));
-        }
+        await ctx.db
+          .update(brandKits)
+          .set({ ...kitPatch, design: designWithout(input.data) })
+          .where(eq(brandKits.id, kit.id));
         if (Object.keys(brandPatch).length) {
           await ctx.db
             .update(brands)
@@ -1175,6 +1145,7 @@ export const signaturesRouter = router({
             isActive: !needsCheckout,
           })
           .returning({ id: signatureMembers.id });
+        await addDeskApp(ctx.db, sb.brandId, 'sigkitt');
 
         if (needsCheckout) {
           // Seat is parked inactive; the client subscribes and the webhook/on-file
@@ -1183,6 +1154,13 @@ export const signaturesRouter = router({
         }
         // Active seat added → bump the owner's quantity (prorated) when subscribed.
         await syncSignaturesQuantity(ctx.db, ownerId);
+        await addRecord(ctx.db, {
+          brandId: sb.brandId,
+          app: 'sigkitt',
+          kind: 'person_added',
+          title: `${input.fullName} was added to SigKitt`,
+          actorUserId: ctx.user.id,
+        });
         return { status: 'created' as const };
       }),
     /**
@@ -1287,6 +1265,14 @@ export const signaturesRouter = router({
         }
         // One quantity sync for the whole batch (prorated on Stripe).
         await syncSignaturesQuantity(ctx.db, ownerId);
+        await addDeskApp(ctx.db, sb.brandId, 'sigkitt');
+        await addRecord(ctx.db, {
+          brandId: sb.brandId,
+          app: 'sigkitt',
+          kind: 'person_added',
+          title: `${memberIds.length === 1 ? '1 person was' : `${memberIds.length} people were`} added to SigKitt`,
+          actorUserId: ctx.user.id,
+        });
         return {
           status: 'created' as const,
           createdCount: memberIds.length,
@@ -1903,20 +1889,17 @@ export const signaturesRouter = router({
           .limit(1);
         if (!kit)
           throw new TRPCError({ code: 'NOT_FOUND', message: 'Brand not found' });
-        return buildShareResponse(ctx, input.signatureBrandId, kit.brandId);
+        return teamPage(ctx.db, kit.brandId, input.signatureBrandId);
       }),
     /**
-     * `/team/:brandSlug` — the brand's CURRENT default department.
-     *
-     * Following the default (rather than pinning a department) is what lets a
-     * brand promote a different design without invalidating the plain link, and
-     * it's the shape every link already in the wild has.
+     * `/team/:brandSlug` — everyone in the brand, each in their own department's
+     * design. It's the shape every link already in the wild has.
      */
     getBrandBySlug: publicProcedure
       .input(z.object({ slug: z.string().min(1) }))
       .query(async ({ ctx, input }) => {
         const match = await resolveBrandSlug(ctx, input.slug, null);
-        return buildShareResponse(ctx, match.id, match.brandId);
+        return teamPage(ctx.db, match.brandId, null);
       }),
 
     /**
@@ -1940,7 +1923,7 @@ export const signaturesRouter = router({
           input.brandSlug,
           input.departmentSlug,
         );
-        return buildShareResponse(ctx, match.id, match.brandId);
+        return teamPage(ctx.db, match.brandId, match.id);
       }),
   }),
 

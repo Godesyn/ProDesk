@@ -1,21 +1,61 @@
-@import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter+Tight:ital,wght@0,300..900;1,300..900&family=JetBrains+Mono:ital,wght@0,100..800;1,100..800&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Instrument+Serif:ital@1&family=JetBrains+Mono:wght@400;500&display=swap');
 @import 'tailwindcss';
 @import '../../../packages/shared/src/styles/theme.css';
 @source "../../../packages/shared/src";
 @plugin '@tailwindcss/typography';
 @plugin 'tailwindcss-animate';
 
-/* Adeyy product chrome — ported from the Manus export (adeyy/), self-contained
- * so it never fights the shared Tailwind token system. The shared base above
- * styles the @shared auth/context screens; the rules below (CSS custom props +
- * `a*`/`.appshell` component classes scoped under `.adeyy-app`) style the
- * authenticated link-shortener app. See ./styles/adeyy.css. */
-@import './styles/adeyy.css';
-
-/* Shared side-panel layout (packages/shared AppShell). Adeyy's white rail palette
-   is applied via .psp-theme-adeyy at the end of styles/adeyy.css. */
-@import '../../../packages/shared/src/styles/side-panel.css';
-
 @theme {
-  /* Links tool owns the teal stop on the Prodesk wheel (--tool-links). */
+  --font-sans: Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+
+/* Addey's own colours, for the shared pieces its screens are made of. */
+:root {
+  --app: #2fbdf5;
+  --app-dark: #12a5de;
+  --app-text: #0e7ca8;
+  --app-line: #0e8fc7;
+  --app-pale: #e3f4fd;
+  /* The menu (app-frame.tsx) */
+  --nav: #f1f9fd;
+  --nav-text: #2d4452;
+  --nav-soft: #5b7482;
+  --nav-edge: #d5e7f0;
+  --nav-pill: #d9f1fd;
+  --nav-pill-text: #0b5c82;
+}
+
+html {
+  color-scheme: light;
+  background: #fff;
+}
+
+/* The price sliders on the public page: a thin line, filled up to the handle. */
+.site-slider {
+  --line: linear-gradient(90deg, var(--app) var(--filled), #e6e9e9 var(--filled));
+  appearance: none;
+  cursor: pointer;
+  background: var(--line) center / 100% 5px no-repeat;
+  border-radius: 999px;
+}
+.site-slider::-webkit-slider-thumb {
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  border: 3px solid var(--app);
+  border-radius: 999px;
+  background: #fff;
+}
+.site-slider::-moz-range-thumb {
+  box-sizing: border-box;
+  width: 20px;
+  height: 20px;
+  border: 3px solid var(--app);
+  border-radius: 999px;
+  background: #fff;
+}
+
+/* Windows and menus are drawn at the end of the page, outside the app's own frame. */
+body {
+  font-family: var(--font-sans);
 }

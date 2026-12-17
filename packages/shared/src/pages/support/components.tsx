@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from 'react';
-import { Paperclip, X, FileText, Loader2, ArrowUp } from 'lucide-react';
+import { Paperclip, X, FileText, Loader2, ArrowUp } from '../../components/icons';
 import { toast } from 'sonner';
 import { cn } from '../../lib/utils';
 import { useFileViewer } from '../../components/file-viewer/file-viewer-provider';

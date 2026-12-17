@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useRoute, Link } from 'wouter';
-import { ArrowLeft, Receipt, TrendingUp, CalendarClock, CalendarRange, Repeat, CheckCircle2, Clock, XCircle, Wallet, FileText, Loader2 } from 'lucide-react';
-import type { LucideIcon } from 'lucide-react';
+import { ArrowLeft, Receipt, TrendingUp, CalendarClock, CalendarRange, Repeat, CheckCircle2, Clock, XCircle, Wallet, FileText, Loader2 } from '../../components/icons';
+import type { LucideIcon } from '../../components/icons';
 import { useTRPC } from '../../lib/trpc';
 import { toastError } from '../../lib/errors';
 import { printInvoice } from '../../lib/print';

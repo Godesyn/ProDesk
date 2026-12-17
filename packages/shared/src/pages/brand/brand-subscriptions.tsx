@@ -10,7 +10,7 @@ import {
   CheckCircle2,
   Hourglass,
   ShieldAlert,
-} from 'lucide-react';
+} from '../../components/icons';
 import { toast } from 'sonner';
 import { toastError } from '../../lib/errors';
 import { useTRPC } from '../../lib/trpc';

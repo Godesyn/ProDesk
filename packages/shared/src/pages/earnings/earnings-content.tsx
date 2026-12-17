@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
-import { CalendarRange, CalendarDays, Wallet, ChevronDown, ChevronUp } from 'lucide-react';
-import type { LucideIcon } from 'lucide-react';
+import { CalendarRange, CalendarDays, Wallet, ChevronDown, ChevronUp } from '../../components/icons';
+import type { LucideIcon } from '../../components/icons';
 import { formatCurrency } from '../../lib/utils';
 import { Card, CardContent } from '../../components/ui/card';
 import { EmptyState } from '../../components/layout/empty-state';

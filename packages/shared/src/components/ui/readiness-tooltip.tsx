@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, X } from 'lucide-react';
+import { Check, X } from '../icons';
 import { formatDate } from '../../lib/utils';
 
 /**

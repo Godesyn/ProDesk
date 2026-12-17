@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { RouterOutputs } from '@server/trpc/router';
-import { ChevronDown, ChevronLeft, ChevronRight, Search } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, Search } from '../../../components/icons';
 import { useTRPC } from '../../../lib/trpc';
 import { getErrorMessage } from '../../../lib/errors';
 import { cn } from '../../../lib/utils';

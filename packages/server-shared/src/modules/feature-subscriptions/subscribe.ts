@@ -30,6 +30,7 @@ import { stripe } from '../stripe/client.js';
 import { enqueueEmail } from '../../lib/notify.js';
 import { settleReviewsReferralOnActivation } from '../reviews/referrals.js';
 import { countOwnerSignatureMembers } from '../signatures/billing.js';
+import { activateWaitingSeats, waitingSeats } from '../signatures/seats.js';
 import { FEATURE_KEYS } from './feature-keys.js';
 import { userHasProduct } from './entitlements.js';
 import { countOwnerActiveLinks } from './per-unit.js';
@@ -77,13 +78,18 @@ export async function startingQuantity(
   db: Db,
   ownerId: string,
   product: { perUnit: boolean; featureKey: string; featureKeys?: string[] | null },
+  waitingBrandId?: string,
 ): Promise<number> {
   if (!product.perUnit) return 1;
   if (productGrants(product, FEATURE_KEYS.URL_SHORTENER)) {
     return Math.max(1, await countOwnerActiveLinks(db, ownerId));
   }
   if (productGrants(product, FEATURE_KEYS.EMAIL_SIGNATURES)) {
-    return Math.max(1, await countOwnerSignatureMembers(db, ownerId));
+    const [seats, waiting] = await Promise.all([
+      countOwnerSignatureMembers(db, ownerId),
+      waitingBrandId ? waitingSeats(db, waitingBrandId) : [],
+    ]);
+    return Math.max(1, seats + waiting.length);
   }
   return 1;
 }
@@ -180,7 +186,7 @@ export async function subscribeToPrice(
     return { url: null, status: 'already_active' };
   }
 
-  const quantity = await startingQuantity(db, opts.ownerId, product);
+  const quantity = await startingQuantity(db, opts.ownerId, product, opts.pendingEnableBrandId);
 
   if (stripe) {
     // Prefer charging a card ALREADY ON FILE — no hosted Checkout, no redirect.
@@ -258,6 +264,9 @@ export async function subscribeToPrice(
   // from the webhook). Idempotent; no-op for other products.
   if (productGrants(product, FEATURE_KEYS.REVIEWS)) {
     await settleReviewsReferralOnActivation(db, opts.ownerId);
+  }
+  if (opts.pendingEnableBrandId && productGrants(product, FEATURE_KEYS.EMAIL_SIGNATURES)) {
+    await activateWaitingSeats(db, opts.pendingEnableBrandId);
   }
   return { url: null, status: 'activated_dev' };
 }

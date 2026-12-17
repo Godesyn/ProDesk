@@ -1,7 +1,7 @@
 import { Suspense, lazy, useEffect } from 'react';
 import { useLocation } from 'wouter';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { MessageCircle } from 'lucide-react';
+import { MessageCircle } from '../icons';
 import { useTRPC } from '../../lib/trpc';
 import { supabase } from '../../lib/supabase';
 import { subscribeResilient } from '../../lib/resilient-channel';

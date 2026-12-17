@@ -6,13 +6,17 @@
  * Reuses UA/referrer parsing from the short-links events module.
  */
 import { db as defaultDb } from '../../db/index.js';
-import { signatureAnalyticsEvents } from '../../db/schema.js';
+import { eq } from 'drizzle-orm';
+import { brandKits, signatureAnalyticsEvents, signatureCampaignBanners, signatureCampaigns, signatureMembers } from '../../db/schema.js';
+import { markInstalled } from './banners.js';
 import {
   parseUserAgent,
   referrerHost,
 } from '../short-links/events.js';
 
 type Db = typeof defaultDb;
+
+const UUID_RE = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 export interface SignatureEventInput {
   brandId: string;
@@ -28,6 +32,7 @@ export interface SignatureEventInput {
   signatureBrandId?: string | null;
   memberId?: string | null;
   campaignId?: string | null;
+  bannerId?: string | null;
   label?: string | null;
   userAgent?: string;
   referer?: string;
@@ -47,11 +52,25 @@ export async function recordSignatureEvent(
   input: SignatureEventInput,
 ): Promise<void> {
   const { device, browser, os } = parseUserAgent(input.userAgent);
+  // Emails outlive the people, departments and campaigns they name. A click on an
+  // old one still counts for the brand, so only what still exists is linked.
+  const still = async (table: typeof brandKits | typeof signatureMembers | typeof signatureCampaigns | typeof signatureCampaignBanners, id?: string | null) => {
+    if (!id || !UUID_RE.test(id)) return null;
+    const [row] = await db.select({ id: table.id }).from(table).where(eq(table.id, id)).limit(1);
+    return row?.id ?? null;
+  };
+  const [signatureBrandId, memberId, campaignId, bannerId] = await Promise.all([
+    still(brandKits, input.signatureBrandId),
+    still(signatureMembers, input.memberId),
+    still(signatureCampaigns, input.campaignId),
+    still(signatureCampaignBanners, input.bannerId),
+  ]);
   await db.insert(signatureAnalyticsEvents).values({
     brandId: input.brandId,
-    signatureBrandId: input.signatureBrandId ?? null,
-    memberId: input.memberId ?? null,
-    campaignId: input.campaignId ?? null,
+    signatureBrandId,
+    memberId,
+    campaignId,
+    bannerId,
     eventType: input.eventType,
     label: input.label ?? null,
     userAgent: input.userAgent ?? null,
@@ -63,6 +82,7 @@ export async function recordSignatureEvent(
     isBot: input.isBot ?? false,
     ipHash: input.ipHash ?? null,
   });
+  if (memberId && !input.isBot) await markInstalled(db, memberId);
 }
 
 export { parseUserAgent, referrerHost };

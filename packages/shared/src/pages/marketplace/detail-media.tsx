@@ -1,5 +1,5 @@
 import { useEffect, useState, type CSSProperties } from 'react';
-import { Wrench } from 'lucide-react';
+import { Wrench } from '../../components/icons';
 import { thumbnailFor, youtubeEmbedUrl, isYoutubeUrl, inferVideoAspectRatio } from './media';
 import { LazyImage } from '../../components/ui/lazy-image';
 

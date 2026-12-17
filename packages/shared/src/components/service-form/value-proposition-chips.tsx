@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { PlusCircle, X } from 'lucide-react';
+import { PlusCircle, X } from '../icons';
 import { Input } from '../ui/input';
 import { Button } from '../ui/button';
 import { SectionHeader } from './section-header';

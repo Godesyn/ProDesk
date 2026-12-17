@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useRoute, useLocation } from 'wouter';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, FolderOpen, FileText, MessageSquare } from 'lucide-react';
+import { ArrowLeft, FolderOpen, FileText, MessageSquare } from '../../components/icons';
 import { useTRPC } from '../../lib/trpc';
 import { useActiveContext } from '../../hooks/use-active-context';
 import { cn, initialsOf } from '../../lib/utils';

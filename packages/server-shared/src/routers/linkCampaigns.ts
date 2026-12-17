@@ -21,7 +21,7 @@
  */
 import { z } from 'zod';
 import { httpUrl } from '../lib/http-url.js';
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, eq, notInArray } from 'drizzle-orm';
 import { TRPCError } from '@trpc/server';
 import { router, protectedProcedure } from '../trpc/trpc.js';
 import { linkDestinationWindows, shortLinks } from '../db/schema.js';
@@ -32,7 +32,13 @@ import {
   getUrlShortenerOffer,
   syncUrlShortenerQuantity,
 } from '../modules/feature-subscriptions/per-unit.js';
+import { addDeskApp } from '../modules/desk/apps.js';
+import { addRecord } from '../modules/desk/records.js';
+import { deleteLink, linkLabel, linkPath } from '../modules/short-links/activation.js';
+import { qrConfigSchema } from '../modules/short-links/qr-config.js';
+import { tagsInput } from './shortLinks.js';
 import {
+  clicksByWindow,
   listCampaignsWithSchedule,
   windowsByLink,
 } from '../modules/short-links/queries.js';
@@ -43,6 +49,7 @@ import {
 } from '../modules/short-links/slug.js';
 import {
   activeWindow,
+  findOverlap,
   nextScheduleChange,
   resolveCampaignDestination,
 } from '../modules/short-links/campaign-schedule.js';
@@ -65,14 +72,29 @@ const fallbackSchema = z
     'Give either a fallback URL or fallback text, not both.',
   );
 
-const windowInputSchema = z
-  .object({
-    label: z.string().trim().max(120).nullable().optional(),
-    destinationUrl: httpUrl(),
-    startsAt: z.coerce.date(),
-    endsAt: z.coerce.date(),
-  })
-  .refine((v) => v.endsAt > v.startsAt, 'The window must end after it starts.');
+const windowFields = z.object({
+  label: z.string().trim().max(120).nullable().optional(),
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/).nullable().optional(),
+  destinationUrl: httpUrl(),
+  startsAt: z.coerce.date(),
+  endsAt: z.coerce.date(),
+});
+const endsAfterStart = (v: { startsAt: Date; endsAt: Date }) => v.endsAt > v.startsAt;
+const ENDS_AFTER_START = 'The window must end after it starts.';
+const windowInputSchema = windowFields.refine(endsAfterStart, ENDS_AFTER_START);
+
+type Schedule = Pick<typeof linkDestinationWindows.$inferSelect, 'startsAt' | 'endsAt'> & { label?: string | null };
+
+/** A code can only point to one page at a time. */
+function assertNoOverlap(windows: readonly Schedule[]) {
+  const clash = findOverlap(windows);
+  if (!clash) return;
+  const name = (w: Schedule) => (w.label ? `“${w.label}”` : 'another window');
+  throw new TRPCError({
+    code: 'CONFLICT',
+    message: `${name(clash.later)} starts before ${name(clash.earlier)} ends. A code can only point to one page at a time.`,
+  });
+}
 
 /**
  * Load a campaign and gate access on its brand. `write` picks the editor
@@ -133,12 +155,8 @@ export const linkCampaignsRouter = router({
     )
     .query(async ({ ctx, input }) => {
       await assertBrandAccessAny(ctx, input.brandId, LINKS_READ);
-      return listCampaignsWithSchedule(ctx.db, input.brandId, {
-        search: input.search,
-        isActive: input.isActive,
-        limit: input.limit,
-        cursor: input.cursor,
-      });
+      const { brandId, ...opts } = input;
+      return listCampaignsWithSchedule(ctx.db, brandId, opts);
     }),
 
   /** One campaign with its full schedule, for the detail screen. */
@@ -146,15 +164,18 @@ export const linkCampaignsRouter = router({
     .input(z.object({ id: z.string().uuid() }))
     .query(async ({ ctx, input }) => {
       const campaign = await loadCampaign(ctx, input.id, false);
-      const windows = await ctx.db
-        .select()
-        .from(linkDestinationWindows)
-        .where(eq(linkDestinationWindows.linkId, campaign.id))
-        .orderBy(asc(linkDestinationWindows.startsAt));
+      const [windows, clicks] = await Promise.all([
+        ctx.db
+          .select()
+          .from(linkDestinationWindows)
+          .where(eq(linkDestinationWindows.linkId, campaign.id))
+          .orderBy(asc(linkDestinationWindows.startsAt)),
+        clicksByWindow(ctx.db, campaign.id),
+      ]);
       const now = new Date();
       return {
         ...campaign,
-        windows,
+        windows: windows.map((w) => ({ ...w, clicks: clicks.get(w.id) ?? 0 })),
         current: resolveCampaignDestination(campaign, windows, now),
         activeWindowId: activeWindow(windows, now)?.id ?? null,
         nextChangeAt: nextScheduleChange(windows, now),
@@ -178,7 +199,8 @@ export const linkCampaignsRouter = router({
         slug: z.string().trim().toLowerCase().optional(),
         nickname: z.string().trim().min(1),
         windows: z.array(windowInputSchema).max(50).default([]),
-        qrConfig: z.record(z.string(), z.unknown()).optional(),
+        tags: tagsInput.default([]),
+        qrConfig: qrConfigSchema.optional(),
       }).and(fallbackSchema),
     )
     .mutation(async ({ ctx, input }) => {
@@ -191,6 +213,8 @@ export const linkCampaignsRouter = router({
         });
       }
 
+      assertNoOverlap(input.windows);
+
       // Slug format + global uniqueness are the short-link rules — campaigns
       // share ONE slug namespace with plain links (the redirector resolves a bare
       // /:slug without knowing the kind).
@@ -200,7 +224,7 @@ export const linkCampaignsRouter = router({
         if (issue) {
           throw new TRPCError({ code: 'BAD_REQUEST', message: `Slug: ${issue}` });
         }
-        if (await slugTaken(ctx.db, slug)) {
+        if (await slugTaken(ctx.db, slug, input.brandId)) {
           throw new TRPCError({ code: 'CONFLICT', message: 'Slug already in use' });
         }
       } else {
@@ -209,7 +233,7 @@ export const linkCampaignsRouter = router({
 
       // Insert the campaign and its windows together: a half-created campaign
       // (rows but no schedule, or vice versa) would serve the wrong destination.
-      return ctx.db.transaction(async (tx) => {
+      const campaign = await ctx.db.transaction(async (tx) => {
         const [row] = await tx
           .insert(shortLinks)
           .values({
@@ -219,7 +243,8 @@ export const linkCampaignsRouter = router({
             destinationUrl: input.fallbackUrl ?? null,
             fallbackText: input.fallbackText ?? null,
             nickname: input.nickname,
-            qrConfig: (input.qrConfig ?? {}) as typeof shortLinks.$inferInsert.qrConfig,
+            tags: input.tags,
+            qrConfig: input.qrConfig ?? {},
             isActive: false,
             disabledAt: new Date(),
             createdByUserId: ctx.user.id,
@@ -230,16 +255,15 @@ export const linkCampaignsRouter = router({
           await tx.insert(linkDestinationWindows).values(
             input.windows.map((w) => ({
               linkId: row.id,
-              label: w.label ?? null,
-              destinationUrl: w.destinationUrl,
-              startsAt: w.startsAt,
-              endsAt: w.endsAt,
+              ...w,
               createdByUserId: ctx.user.id,
             })),
           );
         }
         return row;
       });
+      await addDeskApp(ctx.db, input.brandId, 'addey');
+      return campaign;
     }),
 
   /**
@@ -293,21 +317,96 @@ export const linkCampaignsRouter = router({
 
   /* ── Destination windows ────────────────────────────────────────────────── */
 
+  /**
+   * Replace the whole schedule and what shows between windows, in one go, so a
+   * live code never serves a half-saved one. On a live campaign, what has already
+   * happened stays as it was: a window that has ended can't change, and the one
+   * showing now can only end at a different time (or be removed).
+   */
+  saveSchedule: protectedProcedure
+    .input(
+      z
+        .object({
+          id: z.string().uuid(),
+          windows: z
+            .array(windowFields.extend({ id: z.string().uuid().optional() }).refine(endsAfterStart, ENDS_AFTER_START))
+            .max(50),
+        })
+        .and(fallbackSchema),
+    )
+    .mutation(async ({ ctx, input }) => {
+      const campaign = await loadCampaign(ctx, input.id, true);
+      if (!input.fallbackUrl && !input.fallbackText) {
+        throw new TRPCError({ code: 'BAD_REQUEST', message: 'Say what to show when nothing is scheduled.' });
+      }
+      const now = new Date();
+      const refuse = (message: string) => {
+        throw new TRPCError({ code: 'BAD_REQUEST', message });
+      };
+
+      await ctx.db.transaction(async (tx) => {
+        const saved = await tx
+          .select()
+          .from(linkDestinationWindows)
+          .where(eq(linkDestinationWindows.linkId, campaign.id));
+        const before = new Map(saved.map((w) => [w.id, w]));
+
+        for (const w of input.windows) {
+          const was = w.id ? before.get(w.id) : undefined;
+          if (w.id && !was) refuse('One of these windows was removed by someone else. Reload and try again.');
+          const name = w.label || 'This window';
+          const same = (key: 'startsAt' | 'endsAt') => was?.[key].getTime() === w[key].getTime();
+          if (w.endsAt <= now && !same('endsAt')) refuse(`${name} would already be over. Pick an end date in the future.`);
+          if (!campaign.isActive || !was || was.startsAt > now) continue;
+          if (!same('startsAt') || w.destinationUrl !== was.destinationUrl) {
+            refuse(`${name} has already started, so only its end date can change.`);
+          }
+        }
+        assertNoOverlap(input.windows);
+
+        const keep = input.windows.flatMap((w) => (w.id ? [w.id] : []));
+        await tx
+          .delete(linkDestinationWindows)
+          .where(and(eq(linkDestinationWindows.linkId, campaign.id), ...(keep.length ? [notInArray(linkDestinationWindows.id, keep)] : [])));
+        for (const { id, ...fields } of input.windows) {
+          if (id) await tx.update(linkDestinationWindows).set(fields).where(eq(linkDestinationWindows.id, id));
+          else await tx.insert(linkDestinationWindows).values({ ...fields, linkId: campaign.id, createdByUserId: ctx.user.id });
+        }
+        await tx
+          .update(shortLinks)
+          .set({
+            destinationUrl: input.fallbackUrl ?? null,
+            fallbackText: input.fallbackUrl ? null : input.fallbackText,
+            failedChecks: 0,
+            failingSince: null,
+            failure: null,
+          })
+          .where(eq(shortLinks.id, campaign.id));
+      });
+      if (campaign.isActive) {
+        await addRecord(ctx.db, {
+          brandId: campaign.brandId,
+          app: 'addey',
+          kind: 'schedule_changed',
+          title: `${linkLabel(campaign)} has a new schedule`,
+          path: linkPath(campaign),
+          actorUserId: ctx.user.id,
+        });
+      }
+      return { id: campaign.id };
+    }),
+
   /** Add a dated destination override to a campaign. */
   addWindow: protectedProcedure
     .input(z.object({ campaignId: z.string().uuid() }).and(windowInputSchema))
     .mutation(async ({ ctx, input }) => {
-      const campaign = await loadCampaign(ctx, input.campaignId, true);
+      const { campaignId, ...fields } = input;
+      const campaign = await loadCampaign(ctx, campaignId, true);
+      const windows = (await windowsByLink(ctx.db, [campaign.id])).get(campaign.id) ?? [];
+      assertNoOverlap([...windows, fields]);
       const [row] = await ctx.db
         .insert(linkDestinationWindows)
-        .values({
-          linkId: campaign.id,
-          label: input.label ?? null,
-          destinationUrl: input.destinationUrl,
-          startsAt: input.startsAt,
-          endsAt: input.endsAt,
-          createdByUserId: ctx.user.id,
-        })
+        .values({ ...fields, linkId: campaign.id, createdByUserId: ctx.user.id })
         .returning();
       return row;
     }),
@@ -324,7 +423,7 @@ export const linkCampaignsRouter = router({
       }),
     )
     .mutation(async ({ ctx, input }) => {
-      const { win } = await loadWindow(ctx, input.windowId);
+      const { win, campaign } = await loadWindow(ctx, input.windowId);
 
       // Validate the resulting range, not just the supplied half — moving only
       // `startsAt` past a fixed `endsAt` is the easy way to invert a window.
@@ -333,9 +432,11 @@ export const linkCampaignsRouter = router({
       if (endsAt <= startsAt) {
         throw new TRPCError({
           code: 'BAD_REQUEST',
-          message: 'The window must end after it starts.',
+          message: ENDS_AFTER_START,
         });
       }
+      const others = ((await windowsByLink(ctx.db, [campaign.id])).get(campaign.id) ?? []).filter((w) => w.id !== win.id);
+      assertNoOverlap([...others, { label: input.label ?? win.label, startsAt, endsAt }]);
 
       const [row] = await ctx.db
         .update(linkDestinationWindows)
@@ -412,7 +513,7 @@ export const linkCampaignsRouter = router({
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
       const campaign = await loadCampaign(ctx, input.id, true);
-      await ctx.db.delete(shortLinks).where(eq(shortLinks.id, campaign.id));
+      await deleteLink(ctx.db, campaign, ctx.user.id);
       const ownerId = await brandOwnerId(ctx.db, campaign.brandId);
       if (ownerId) await syncUrlShortenerQuantity(ctx.db, ownerId);
       return { id: campaign.id };

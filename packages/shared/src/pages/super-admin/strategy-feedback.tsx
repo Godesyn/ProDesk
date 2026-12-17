@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ThumbsDown, Building2, User, Check, RotateCcw, MessageSquare } from 'lucide-react';
+import { ThumbsDown, Building2, User, Check, RotateCcw, MessageSquare } from '../../components/icons';
 import { toast } from 'sonner';
 import { toastError } from '../../lib/errors';
 import { useTRPC } from '../../lib/trpc';

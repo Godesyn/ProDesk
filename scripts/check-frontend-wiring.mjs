@@ -59,10 +59,15 @@ if (!preCommit.includes('affected-typecheck.mjs')) {
 // — the member can lose access with no warning shown where they were working. So
 // it's checked rather than trusted to a checklist.
 const BETA_MOUNT = '<BetaProgram';
+// An app built on the shared <AppSite> (Addey, SigKitt) gets the mount from it,
+// in its signed-in branch, as long as app-site.tsx itself still has it.
+const APP_SITE_FILE = path.join(root, 'packages/shared/src/pages/desk/app-site.tsx');
+const appSiteMountsBeta = existsSync(APP_SITE_FILE) && readFileSync(APP_SITE_FILE, 'utf8').includes(BETA_MOUNT);
 function mountsBetaProgram(clientDir) {
   const appFile = path.join(root, clientDir, 'src', 'App.tsx');
   if (!existsSync(appFile)) return true; // no App.tsx → not a standard frontend
-  return readFileSync(appFile, 'utf8').includes(BETA_MOUNT);
+  const app = readFileSync(appFile, 'utf8');
+  return app.includes(BETA_MOUNT) || (appSiteMountsBeta && app.includes('<AppSite'));
 }
 
 // Not-found handling is uniform across the suite: an unmatched route returns

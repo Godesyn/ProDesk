@@ -6,7 +6,6 @@ import { healthcheck } from '../../packages/shared/vite/healthcheck';
 import { vendorChunks } from '../../packages/shared/vite/chunks';
 import { ALLOWED_HOSTS } from '../../packages/shared/vite/allowed-hosts';
 import { apiProxy } from '../../packages/shared/vite/proxy';
-import { sharedPublic } from '../../packages/shared/vite/landing';
 
 export default defineConfig({
   // VITE_* env vars live in the monorepo root .env (shared with the server).
@@ -18,10 +17,6 @@ export default defineConfig({
     react(),
     tailwindcss(),
     healthcheck({ client: 'links' }),
-    // Serves packages/shared/public — the Adeyy marketing page framed by
-    // @shared/pages/landing, shared with the redirector. `%APP_ORIGIN%` resolves
-    // to '' here: this frontend owns /login and /signup on its own origin.
-    sharedPublic(),
   ],
   resolve: {
     alias: {

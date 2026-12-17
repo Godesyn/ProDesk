@@ -1,5 +1,5 @@
 import { useLocation } from 'wouter';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft } from '../icons';
 
 /**
  * Shared header for the onboarding / create screens (role-selection → create-*).

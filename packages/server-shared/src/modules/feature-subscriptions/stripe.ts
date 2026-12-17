@@ -146,8 +146,7 @@ export async function createFeatureCheckoutSession(
     pendingEnableLinkId?: string;
     /** For signatures: the pending (inactive) seat to flip active when the sub lands. */
     pendingEnableMemberId?: string;
-    /** Retained for compatibility (URL-shortener/other flows). Signatures no longer
-     *  uses this — seats are metered by member count, not a brand flag. */
+    /** For signatures: everyone in this brand who is waiting for a card gets their seat. */
     pendingEnableBrandId?: string;
     successUrl?: string;
     cancelUrl?: string;

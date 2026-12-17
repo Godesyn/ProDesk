@@ -1,4 +1,4 @@
-import { Hourglass } from 'lucide-react';
+import { Hourglass } from '../icons';
 
 /**
  * Shown in place of the nav tabs while an agency is awaiting platform

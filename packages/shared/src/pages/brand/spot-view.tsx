@@ -1,4 +1,4 @@
-import { Plus, Trash2, X, GripVertical, FileText, ExternalLink } from 'lucide-react';
+import { Plus, Trash2, X, GripVertical, FileText, ExternalLink } from '../../components/icons';
 import type { RouterOutputs } from '@server/trpc/router';
 import { formatDate } from '../../lib/utils';
 import { Input } from '../../components/ui/input';

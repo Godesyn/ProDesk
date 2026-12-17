@@ -3,7 +3,7 @@ import { Link, useLocation } from 'wouter';
 import { toast } from 'sonner';
 import { toastError } from '../lib/errors';
 import { useMutation } from '@tanstack/react-query';
-import { Mail, MailCheck, Loader2, AlertCircle, KeyRound, ShieldCheck } from 'lucide-react';
+import { Mail, MailCheck, Loader2, AlertCircle, KeyRound, ShieldCheck } from '../components/icons';
 import { supabase } from '../lib/supabase';
 import { useTRPC } from '../lib/trpc';
 import { Button } from '../components/ui/button';

@@ -8,7 +8,7 @@ import {
   XCircle,
   Clock,
   type LucideIcon,
-} from 'lucide-react';
+} from '../../components/icons';
 import type { BadgeProps } from '../../components/ui/badge';
 
 /**

@@ -17,7 +17,7 @@ import {
   Share2,
   ZoomIn,
   ZoomOut,
-} from 'lucide-react';
+} from '../icons';
 import { toast } from 'sonner';
 import {
   fileNameFromUrl,

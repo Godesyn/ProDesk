@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle } from 'lucide-react';
+import { AlertTriangle } from '../../../components/icons';
 import type { RouterOutputs } from '@server/trpc/router';
 import { useTRPC } from '../../../lib/trpc';
 import { cn } from '../../../lib/utils';

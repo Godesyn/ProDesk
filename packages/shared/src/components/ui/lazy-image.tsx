@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { useState, useEffect, useRef } from 'react';
 import { cn } from '../../lib/utils';
-import { ImageOff } from 'lucide-react';
+import { ImageOff } from '../icons';
 
 export interface LazyImageProps extends Omit<React.ImgHTMLAttributes<HTMLImageElement>, 'style' | 'src'> {
   src?: string | null;

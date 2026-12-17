@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link } from 'wouter';
 import {
   Package, Building2, FolderKanban, Users, Bell, Rocket, Activity, ClipboardCheck, type LucideIcon,
-} from 'lucide-react';
+} from '../components/icons';
 import { useTRPC } from '../lib/trpc';
 import { useCurrentUser } from '../auth/auth-context';
 import { useActiveContext } from '../hooks/use-active-context';

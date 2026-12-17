@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Play } from 'lucide-react';
+import { Play } from '../icons';
 import { cn } from '../../lib/utils';
 import { posterFor, inferVideoAspectRatio } from '../../pages/marketplace/media';
 import { LazyImage } from './lazy-image';

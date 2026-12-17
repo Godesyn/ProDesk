@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { Receipt } from 'lucide-react';
+import { Receipt } from '../../components/icons';
 import { useTRPC } from '../../lib/trpc';
 import { formatCurrency, formatDate } from '../../lib/utils';
 import { Card, CardContent } from '../../components/ui/card';

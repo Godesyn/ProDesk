@@ -253,8 +253,8 @@ export const featureSubscriptionsRouter = router({
         // webhook / on-file charge flips it active the moment the sub lands — no
         // reliance on the browser returning.
         pendingEnableMemberId: z.string().uuid().optional(),
-        // Retained for compatibility (URL-shortener/other flows). Signatures no
-        // longer uses this — seats are metered by member count, not a brand flag.
+        // Signatures only: the brand whose waiting people all get their seat. The pay
+        // window lists them, so it must only be sent from there.
         pendingEnableBrandId: z.string().uuid().optional(),
       }),
     )

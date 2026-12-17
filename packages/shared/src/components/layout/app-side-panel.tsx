@@ -71,7 +71,7 @@ import {
   Stamp,
   Star,
   X,
-} from 'lucide-react';
+} from '../icons';
 import { useTRPC } from '../../lib/trpc';
 import { useCrossAppOpen } from '../../auth/use-cross-app';
 import { PRODESK_ORIGINS } from '../../lib/origins';

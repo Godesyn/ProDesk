@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocation } from 'wouter';
 import { toast } from 'sonner';
 import { toastError } from '../../lib/errors';
-import { Paperclip, X, Plus, Trash2, Pencil, ArrowRight } from 'lucide-react';
+import { Paperclip, X, Plus, Trash2, Pencil, ArrowRight } from '../../components/icons';
 import { useTRPC } from '../../lib/trpc';
 import { uploadFile } from '../../lib/storage';
 import { StorageBucket } from '../../lib/storage-buckets';

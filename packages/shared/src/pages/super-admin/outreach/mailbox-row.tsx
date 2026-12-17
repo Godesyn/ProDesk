@@ -1,4 +1,4 @@
-import { ChevronDown, Unplug } from 'lucide-react';
+import { ChevronDown, Unplug } from '../../../components/icons';
 import { cn } from '../../../lib/utils';
 import { useMounted, useReducedMotion, useTickingInt } from './motion';
 

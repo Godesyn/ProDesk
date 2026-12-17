@@ -16,7 +16,9 @@ import {
   getLinkAnalytics,
   listCampaignsWithSchedule,
   listShortLinks,
+  windowsByLink,
 } from '../../short-links/queries.js';
+import { findOverlap } from '../../short-links/campaign-schedule.js';
 import { obj, QR_CORNER_STYLES, QR_DOT_STYLES, mergeQrConfig, getOwnerCardOnFile, cardPhrase, CREATE_ANYWAY_PROP, findSimilarByName, similarExistsResult } from './helpers.js';
 import type { QrConfig } from './helpers.js';
 import type { ActionBilling } from './types.js';
@@ -450,6 +452,9 @@ export function linkTools(ctx: ToolModuleCtx): ToolEntry[] {
           });
         }
 
+        const clash = findOverlap(windows.map((w) => ({ ...w, startsAt: new Date(w.startsAt), endsAt: new Date(w.endsAt) })));
+        if (clash) return { error: 'Two of the windows overlap. A code points to one page at a time: ask the user which should win and adjust the dates.' };
+
         // A taken slug is a hard constraint (short_links_slug_lower_idx is global
         // across links AND campaigns), so it stands even with createAnyway.
         if (slug) {
@@ -566,8 +571,8 @@ export function linkTools(ctx: ToolModuleCtx): ToolEntry[] {
         name: 'add_campaign_window',
         description: [
           'Propose adding ONE scheduled destination window to an existing campaign — "between these dates, send visitors here instead of the fallback". This surfaces a confirm card; nothing is added until the USER clicks confirm. Free: adding windows never changes the bill (only activating the campaign does).',
-          'Windows MAY overlap. When two cover the same instant, the one that STARTED most recently wins — so a short promo inside a longer one takes precedence for its dates, which is usually what the user means. Mention this if their dates overlap.',
-          'Validation, or the call returns { error }: the campaign must belong to this brand; destinationUrl must be a valid URL; endsAt must be after startsAt.',
+          'Windows may NOT overlap: a code points to one page at a time. Read list_link_campaigns first; if the dates clash with an existing window, ask the user which should win and adjust the dates.',
+          'Validation, or the call returns { error }: the campaign must belong to this brand; destinationUrl must be a valid URL; endsAt must be after startsAt; no overlap with the campaign\'s other windows.',
         ].join('\n'),
         input_schema: obj(
           {
@@ -596,6 +601,11 @@ export function linkTools(ctx: ToolModuleCtx): ToolEntry[] {
         if (Number.isNaN(start.getTime())) return { error: 'startsAt is not a valid date/time.' };
         if (Number.isNaN(end.getTime())) return { error: 'endsAt is not a valid date/time.' };
         if (end <= start) return { error: 'endsAt must be after startsAt.' };
+        const existing = (await windowsByLink(db, [c.id])).get(c.id) ?? [];
+        const clash = existing.find((w) => start < w.endsAt && end > w.startsAt);
+        if (clash) {
+          return { error: `Those dates overlap "${clash.label ?? clash.destinationUrl}" (${clash.startsAt.toISOString()} → ${clash.endsAt.toISOString()}). Ask the user which should win, then use dates that do not overlap.` };
+        }
 
         const label = input.label ? String(input.label).trim() : '';
         pendingActions.push({

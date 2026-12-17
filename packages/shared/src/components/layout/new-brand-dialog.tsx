@@ -14,7 +14,7 @@
  */
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, Loader2 } from 'lucide-react';
+import { Check, Loader2 } from '../icons';
 import { useTRPC } from '../../lib/trpc';
 import {
   Dialog,

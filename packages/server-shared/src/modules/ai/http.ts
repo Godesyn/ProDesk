@@ -44,6 +44,19 @@ function regeneratePrompt(disliked: boolean): string {
   );
 }
 
+const APP_NAMES = { addey: 'Addey (short links & QR codes)', sigkitt: 'SigKitt (email signatures)' } as const;
+
+/**
+ * "sigkitt /departments/…" (the app page open beside the Strategist in ProDesk) as
+ * a note for the model. Anything else is ignored: the header comes from the browser.
+ */
+function whereTheyAre(header: string | undefined): string | null {
+  const m = /^(addey|sigkitt) (\/[\w\-/]{0,160})$/.exec((header ?? '').trim());
+  if (!m) return null;
+  const app = APP_NAMES[m[1] as keyof typeof APP_NAMES];
+  return `They have ${app} open beside this chat, at ${m[2]}. When the question is about what they're looking at, it's that app and page.`;
+}
+
 /**
  * POST /api/ai/chat — streamed AI reply for a brand's AI thread.
  * Body: { threadId, content, attachments? } for a normal send, or
@@ -116,6 +129,7 @@ export function mountAiApi(app: Express): void {
     // suggestions) are generated ONLY for the Strategy app, whose starter-chip
     // bar renders them — everywhere else the extra out-of-band call is wasted.
     const surface = (req.header('x-prodesk-surface') || '').toLowerCase();
+    const place = whereTheyAre(req.header('x-prodesk-place'));
 
     // SSE headers.
     res.status(200);
@@ -162,6 +176,8 @@ export function mountAiApi(app: Express): void {
         });
         excludeIds = persisted.excludeIds;
         send('user', { messageId: persisted.userMessageId });
+        // For the model only: what they see is their own words.
+        if (place) promptContent = `${content}\n\n[${place}]`;
       }
 
       // Capture the assistant's completed reply text so continuations can be

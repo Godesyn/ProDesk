@@ -1,4 +1,4 @@
-import { Search } from 'lucide-react';
+import { Search } from '../../components/icons';
 import { cn, initialsOf } from '../../lib/utils';
 import { Skeleton } from '../../components/ui/skeleton';
 import { Input } from '../../components/ui/input';

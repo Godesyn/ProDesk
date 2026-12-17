@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, Search } from 'lucide-react';
+import { ChevronDown, Search } from '../icons';
 import { cn } from '../../lib/utils';
 
 /** ISO-3166 alpha-2 → emoji flag (regional indicator symbols). */

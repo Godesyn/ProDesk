@@ -1,4 +1,4 @@
-import { ChevronsUpDown, Loader2 } from 'lucide-react';
+import { ChevronsUpDown, Loader2 } from '../icons';
 import { cn, initialsOf } from '../../lib/utils';
 import { Avatar, AvatarFallback, AvatarImage } from './avatar';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './dropdown-menu';

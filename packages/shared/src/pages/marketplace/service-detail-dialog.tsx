@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ArrowLeft, Check, ShoppingCart, Zap, CalendarClock, Share2, Wrench } from 'lucide-react';
+import { ArrowLeft, Check, ShoppingCart, Zap, CalendarClock, Share2, Wrench } from '../../components/icons';
 import { toast } from 'sonner';
 import { SERVICE_TYPE_DISPLAY_NAME, type ServiceType } from '@server/lib/service-type';
 import { Dialog, DialogContent } from '../../components/ui/dialog';

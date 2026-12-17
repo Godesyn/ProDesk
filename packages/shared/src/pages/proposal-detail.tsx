@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useRoute, useLocation } from 'wouter';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Check, MessageSquare, Pencil, X, FileText, Download, Copy, Package as PackageIcon } from 'lucide-react';
+import { ArrowLeft, Check, MessageSquare, Pencil, X, FileText, Download, Copy, Package as PackageIcon } from '../components/icons';
 import { toast } from 'sonner';
 import { toastError } from '../lib/errors';
 import { useTRPC } from '../lib/trpc';

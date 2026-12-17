@@ -1,57 +1,157 @@
 /**
- * Email-signature (SIGKITT) tools: members/seats, brand-level settings, campaigns, analytics.
+ * SigKitt (email signatures) tools: people and their departments, designs,
+ * campaigns, install steps and click numbers.
  *
  * Each entry colocates the tool's model-facing definition (`def`) with its
- * server-side implementation (`run`). Read tools return data; action tools
- * only record a PendingAction the user must confirm client-side.
+ * server-side implementation (`run`). Read tools return data; action tools only
+ * record a PendingAction the user confirms client-side, where it runs through the
+ * same `sigkitt.*` procedures as the SigKitt app, with the same checks.
  */
-import { and, count, desc, eq, inArray } from 'drizzle-orm';
-import { signatureCampaignBanners, signatureCampaigns, signatureMembers } from '../../../db/schema.js';
-import { brandOwnerId, brandHasFeature, isBetaUser } from '../../feature-subscriptions/entitlements.js';
-import { FEATURE_KEYS } from '../../feature-subscriptions/feature-keys.js';
-import { countOwnerSignatureMembers, ensureBrandKit, getSignaturesOffer, signaturesBillableUnits } from '../../signatures/billing.js';
-import { loadCombinedBrandKitReadOnly } from '../../signatures/brand-kit-view.js';
-import { listSignatureMembers, signatureEventTotals, signatureEventsByMember } from '../../signatures/queries.js';
-import { obj, HEX_COLOR, getOwnerCardOnFile, cardPhrase, SIGNATURE_MEMBER_FIELDS, SIGNATURE_MEMBER_FIELD_PROPS, SIGNATURE_MEMBER_FIELD_LABELS, SIGNATURE_SETTINGS_FIELD_LABELS, EMAIL_RE, cleanSignatureMember, CREATE_ANYWAY_PROP, findSimilarByName, similarExistsResult } from './helpers.js';
-import type { ActionBilling } from './types.js';
-import type { ToolEntry, ToolModuleCtx } from './types.js';
+import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { brands, signatureMembers, staff, users } from '../../../db/schema.js';
+import { assertRateLimits, DAY, HOUR } from '../../../lib/rate-limit.js';
+import { departmentFor, departmentsOf, type Department } from '../../../routers/sigkitt/access.js';
+import { inDepartment } from '../../../routers/sigkitt/departments.js';
+import { factsFor } from '../../../routers/sigkitt/strategist.js';
+import { appRole } from '../../desk/roles.js';
+import { campaignsWithBanners } from '../../signatures/banners.js';
+import { campaignState, campaignToShow } from '../../signatures/campaign-state.js';
+import { emailProblem } from '../../signatures/checks.js';
+import { BLANK, departmentContent, SOCIAL_KEYS } from '../../signatures/content.js';
+import { installStatus, type InstallStatus } from '../../signatures/install-status.js';
+import { signatureEventTotals, signatureEventsByMember } from '../../signatures/queries.js';
+import { seatTerms } from '../../signatures/seats.js';
+import { getSigkittSettings } from '../../signatures/settings.js';
+import { BRIEF_MAX, designOptions } from '../../signatures/strategist.js';
+import { obj, CREATE_ANYWAY_PROP, findSimilarByName, similarExistsResult } from './helpers.js';
+import type { ActionBilling, ToolEntry, ToolModuleCtx } from './types.js';
+
+type Role = 'Admin' | 'Editor' | 'Own';
+
+/** The words the model reads for where someone is with their signature. */
+const STATUS_WORDS: Record<InstallStatus, string> = {
+  waiting: 'waiting for a card (their seat starts once the owner adds one)',
+  'not-installed': 'not installed yet, steps not emailed',
+  invited: 'steps emailed, not installed yet',
+  'old-design': 'installed, but the design changed since, so they need to copy it again',
+  installed: 'installed',
+};
+
+/** What may be filled in for someone else, as `sigkitt.people.update` takes it. */
+const PERSON_FIELDS = ['fullName', 'jobTitle', 'department', 'phone', 'mobile', 'linkedin'] as const;
+const PERSON_LABELS: Record<(typeof PERSON_FIELDS)[number], string> = {
+  fullName: 'Full name',
+  jobTitle: 'Job title',
+  department: 'Team on the signature',
+  phone: 'Phone',
+  mobile: 'Mobile',
+  linkedin: 'LinkedIn',
+};
+const PERSON_PROPS = {
+  fullName: { type: 'string', description: 'Full name, the first line of the signature.' },
+  jobTitle: { type: 'string', description: 'Job title.' },
+  department: { type: 'string', description: 'Team name printed on the signature (text only; to put someone in a SigKitt department use departmentId).' },
+  phone: { type: 'string', description: 'Phone number.' },
+  mobile: { type: 'string', description: 'Mobile number.' },
+  linkedin: { type: 'string', description: 'LinkedIn profile URL.' },
+};
+/** What an imported row may carry, as `sigkitt.people.add` takes it. */
+const IMPORT_FIELDS = ['fullName', 'jobTitle', 'department', 'phone', 'mobile', ...SOCIAL_KEYS] as const;
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+const money = (amount: number, currency: string) => `$${amount % 1 ? amount.toFixed(2) : amount} ${currency}`;
 
 export function signatureTools(ctx: ToolModuleCtx): ToolEntry[] {
-  const { db, brandId, pendingActions } = ctx;
+  const { db, brandId, userId, pendingActions } = ctx;
+
+  let brandRow: Promise<typeof brands.$inferSelect | undefined> | undefined;
+  const brand = () => (brandRow ??= db.select().from(brands).where(eq(brands.id, brandId)).limit(1).then((r) => r[0]));
+  let departmentList: Promise<Department[]> | undefined;
+  const departments = () =>
+    (departmentList ??= brand().then((b) => {
+      if (!b) throw new Error('Brand not found');
+      return departmentsOf(db, b);
+    }));
+
+  /** What the person chatting may do in this brand's SigKitt, worked out like `openSigkitt` does. */
+  async function roleOf(): Promise<Role | null> {
+    const b = await brand();
+    if (!b || !userId) return null;
+    if (b.ownerId === userId) return 'Admin';
+    const [[member], [user]] = await Promise.all([
+      db
+        .select({ permissions: staff.permissions })
+        .from(staff)
+        .where(and(eq(staff.brandId, brandId), eq(staff.userId, userId), eq(staff.status, 'active')))
+        .limit(1),
+      db.select({ email: users.email }).from(users).where(eq(users.id, userId)).limit(1),
+    ]);
+    const granted = member ? appRole('sigkitt', { isOwner: false, permissions: member.permissions ?? [] }) : null;
+    if (granted === 'Admin' || granted === 'Editor') return granted;
+    if (!user) return null;
+    const [me] = await db
+      .select({ id: signatureMembers.id })
+      .from(signatureMembers)
+      .where(and(eq(signatureMembers.brandId, brandId), eq(sql`lower(${signatureMembers.email})`, user.email.toLowerCase())))
+      .limit(1);
+    return me ? 'Own' : null;
+  }
+
+  /** Null when they may go ahead, otherwise the reason to give them. */
+  async function refusal(need: 'Editor' | 'Admin', what: string): Promise<string | null> {
+    const [role, settings] = await Promise.all([roleOf(), getSigkittSettings(db, brandId)]);
+    if (settings.removedAt) return 'SigKitt has been removed from this brand. The owner can add it back from SigKitt.';
+    if (!role) return 'This person has no access to SigKitt in this brand.';
+    if (role === 'Own') return `Only owners and admins can ${what}. They can still change their own signature in SigKitt (My signature, or Generate with AI for just their own).`;
+    if (need === 'Admin' && role !== 'Admin') return `Only the owner or an admin can ${what}, because each new person adds to the bill.`;
+    if (!settings.strategistCanChange) return 'In this brand the Strategist may only suggest SigKitt changes. An admin can switch "Strategist can make changes" on in SigKitt settings.';
+    return null;
+  }
+
+  async function pickDepartment(id: unknown): Promise<Department | { error: string }> {
+    const list = await departments();
+    if (id === undefined || id === null || String(id).trim() === '') return list[0]!;
+    const found = list.find((d) => d.id === String(id).trim());
+    return found ?? { error: `That department isn't in this brand. Departments: ${list.map((d) => `${d.name} (${d.id})`).join(', ')}.` };
+  }
+
   return [
     {
       def: {
         name: 'list_signature_members',
         description: [
-          "List THIS brand's email-signature team members (the people who have a signature in the Signatures app — NOT the same as list_staff, which is account/team access). Takes no arguments. Capped at 100 rows, alphabetical.",
-          'Each ACTIVE member is a billable SEAT: the brand owner is billed per seat per month with the first seat free (see list_feature_subscriptions for the current per-seat price).',
-          'Returns { count, activeCount, members } where members is an array of:',
-          '- id: member UUID. Pass this as memberId to update_signature_member.',
-          '- fullName, jobTitle, department, email, phone, mobile: the signature contact fields (any may be null).',
-          '- isActive: boolean — false means the seat is created but parked (unpaid / awaiting checkout) and does not render or bill.',
-          '- createdAt: ISO timestamp.',
+          "List the people in THIS brand's SigKitt (email signatures app) — one person is one paid seat, whichever department they're in. Not the same as list_staff (ProDesk access). Takes no arguments. Capped at 200, alphabetical.",
+          'Returns { count, seatsInUse, waitingForCard, people } where people is an array of:',
+          '- id: pass it as memberId to update_signature_member or in memberIds to send_signature_steps.',
+          '- fullName, jobTitle, email.',
+          '- department / departmentId: their SigKitt department (each department has its own signature design).',
+          '- status: where they are with installing their signature (e.g. "steps emailed, not installed yet", "installed", "needs to copy it again").',
+          '- installedIn: the email app they installed it in, when known.',
         ].join('\n'),
         input_schema: obj({}),
       },
       run: async () => {
-        // Shared query core (also backs tRPC signatures.members.list). Include
-        // parked (inactive) seats so the model can report the full roster + which
-        // are billable; capped at 100.
-        const rows = await listSignatureMembers(db, { brandId, includeInactive: true, limit: 100 });
+        const [list, people] = await Promise.all([
+          departments(),
+          db.select().from(signatureMembers).where(eq(signatureMembers.brandId, brandId)).orderBy(asc(signatureMembers.fullName)).limit(200),
+        ]);
         return {
-          count: rows.length,
-          activeCount: rows.filter((r) => r.isActive).length,
-          members: rows.map((r) => ({
-            id: r.id,
-            fullName: r.fullName,
-            jobTitle: r.jobTitle,
-            department: r.department,
-            email: r.email,
-            phone: r.phone,
-            mobile: r.mobile,
-            isActive: r.isActive,
-            createdAt: r.createdAt,
-          })),
+          count: people.length,
+          seatsInUse: people.filter((p) => p.isActive).length,
+          waitingForCard: people.filter((p) => !p.isActive && !p.pausedAt).length,
+          people: people.map((p) => {
+            const department = departmentFor(list, p.departmentId);
+            return {
+              id: p.id,
+              fullName: p.fullName,
+              jobTitle: p.jobTitle,
+              email: p.email,
+              department: department.name,
+              departmentId: department.id,
+              status: STATUS_WORDS[installStatus(p, department.designChangedAt)],
+              installedIn: p.installedApp,
+            };
+          }),
         };
       },
     },
@@ -59,42 +159,47 @@ export function signatureTools(ctx: ToolModuleCtx): ToolEntry[] {
       def: {
         name: 'get_signature_settings',
         description: [
-          "Get THIS brand's signature branding/template settings (the brand-level design every member's signature inherits in the Signatures app). Takes no arguments. Read this before update_signature_settings so you change only what the user asked for.",
-          'Returns { initialized: false } if the brand has never opened the Signatures app (defaults apply). Otherwise returns:',
-          '- name: the internal workspace name.',
-          '- brandDisplayName / brandTagline: the name + tagline rendered on signatures (may be null).',
-          '- website, address: contact fields rendered on signatures.',
-          '- primaryColor, secondaryColor, barColor, barTextColor: hex colours used by the templates.',
-          '- fontFamily: the signature font.',
-          '- logoUrl / logoWidth, barLogoUrl, poweredByLabel: logo settings.',
-          '- disclaimer: the legal disclaimer text appended to signatures (may be null).',
-          '- defaultTemplate: the template new signatures use (e.g. "classic").',
+          "Get THIS brand's SigKitt departments (each has its own signature design) and its settings. Takes no arguments. Read it before proposing a design or adding people, to know the department ids.",
+          'Returns { yourRole, departments, settings }:',
+          '- yourRole: what the person chatting may do in SigKitt — "Admin" (everything, incl. adding paid seats), "Editor" (designs, campaigns, details, no new seats), "Own" (only their own signature, which they change in SigKitt itself), or null.',
+          '- departments: [{ id, name, isMain, people, installed, template, primaryColor, fontFamily, hasLogo }].',
+          '- settings: { disclaimerOn, installReminders, strategistCanChange, removed } — when strategistCanChange is false you may only suggest, not propose changes.',
         ].join('\n'),
         input_schema: obj({}),
       },
       run: async () => {
-        const sb = await loadCombinedBrandKitReadOnly(db, brandId);
-        if (!sb) {
-          return { initialized: false, note: 'The Signatures workspace has not been opened yet — defaults apply. Settings can still be proposed with update_signature_settings.' };
-        }
+        const [role, settings, list, people] = await Promise.all([
+          roleOf(),
+          getSigkittSettings(db, brandId),
+          departments(),
+          db
+            .select({ departmentId: signatureMembers.departmentId, installedAt: signatureMembers.installedAt, isActive: signatureMembers.isActive })
+            .from(signatureMembers)
+            .where(eq(signatureMembers.brandId, brandId)),
+        ]);
         return {
-          initialized: true,
-          name: sb.name,
-          brandDisplayName: sb.brandDisplayName,
-          brandTagline: sb.brandTagline,
-          website: sb.website,
-          address: sb.address,
-          primaryColor: sb.primaryColor,
-          secondaryColor: sb.secondaryColor,
-          barColor: sb.barColor,
-          barTextColor: sb.barTextColor,
-          fontFamily: sb.fontFamily,
-          logoUrl: sb.logoUrl,
-          logoWidth: sb.logoWidth,
-          barLogoUrl: sb.barLogoUrl,
-          poweredByLabel: sb.poweredByLabel,
-          disclaimer: sb.disclaimer,
-          defaultTemplate: sb.defaultTemplate,
+          yourRole: role,
+          departments: list.map((d) => {
+            const own = people.filter((p) => departmentFor(list, p.departmentId).id === d.id);
+            const look = departmentContent(d.look);
+            return {
+              id: d.id,
+              name: d.name,
+              isMain: d.isDefault,
+              people: own.length,
+              installed: own.filter((p) => p.isActive && p.installedAt).length,
+              template: look.template ?? d.look.defaultTemplate,
+              primaryColor: look.primaryColor,
+              fontFamily: look.fontFamily,
+              hasLogo: !!look.logoUrl,
+            };
+          }),
+          settings: {
+            disclaimerOn: settings.disclaimerOn,
+            installReminders: settings.installReminders,
+            strategistCanChange: settings.strategistCanChange,
+            removed: !!settings.removedAt,
+          },
         };
       },
     },
@@ -102,20 +207,16 @@ export function signatureTools(ctx: ToolModuleCtx): ToolEntry[] {
       def: {
         name: 'get_signature_analytics',
         description: [
-          "Get THIS brand's email-signature engagement analytics — clicks tracked on links inside members' signatures (social icons, banners, website, email, phone). Takes no arguments.",
+          "Get THIS brand's email-signature engagement analytics — clicks tracked on links inside people's signatures (social icons, banners, website, email, phone). Takes no arguments.",
           'Returns an object:',
           '- total: INTEGER total tracked events (all time).',
           '- byType: array of { eventType, count } — eventType is one of "banner_click", "cta_click", "social_click", "email_click", "phone_click", "website_click", "verdiict_review_click", "verdiict_reviews_click".',
-          '- byMember: array (top 10, most-clicked first) of { memberId, memberName, total } — which team members\' signatures drive the most engagement.',
+          "- byMember: array (top 10, most-clicked first) of { memberId, memberName, total } — whose signatures drive the most engagement.",
         ].join('\n'),
         input_schema: obj({}),
       },
       run: async () => {
-        // Shared cores (also back tRPC analytics.summary + analytics.byMember).
-        const [totals, byMember] = await Promise.all([
-          signatureEventTotals(db, { brandId }),
-          signatureEventsByMember(db, { brandId, limit: 10 }),
-        ]);
+        const [totals, byMember] = await Promise.all([signatureEventTotals(db, { brandId }), signatureEventsByMember(db, { brandId, limit: 10 })]);
         return { total: totals.total, byType: totals.byType, byMember };
       },
     },
@@ -123,48 +224,31 @@ export function signatureTools(ctx: ToolModuleCtx): ToolEntry[] {
       def: {
         name: 'list_signature_campaigns',
         description: [
-          "List THIS brand's SIGNATURE campaigns — rotating promotional banners appended to team members' email signatures (with a click-through link and optional start/end dates). NOTE: these are different from LINK campaigns (list_link_campaigns), which are short links whose destination changes by date. If the user says \"campaign\" and it is unclear which they mean, ASK before acting. Takes no arguments. Capped at 50 rows, newest first.",
-          'Returns { count, campaigns } where campaigns is an array of:',
-          '- id: campaign UUID.',
-          '- name: campaign name.',
-          '- linkUrl: the click-through URL of the banner (may be null).',
-          '- isActive: boolean — whether the campaign is currently enabled.',
-          '- startsAt / endsAt: ISO timestamps of the scheduled window (null = no bound).',
-          '- rotationMode: "sequential" or "random" — how multiple banners rotate.',
-          '- memberName: the single member this campaign is scoped to, or null when it shows on every member\'s signature.',
-          '- bannerCount: INTEGER number of banner images uploaded (banners are uploaded in the Signatures app; this tool cannot add images).',
+          "List THIS brand's SIGNATURE campaigns — a banner under the team's emails that switches on and off by date. NOTE: different from LINK campaigns (list_link_campaigns), which are short links whose destination changes by date. If the user says \"campaign\" and it is unclear which they mean, ASK before acting. Takes no arguments. Capped at 50, newest first.",
+          'Returns { count, campaigns } where each campaign has:',
+          '- id, name, linkUrl (where the banner goes).',
+          '- state: "draft", "off", "scheduled", "live", "needs-banner" (on, but no banner image yet) or "ended".',
+          '- startsAt / endsAt: ISO timestamps (null = no bound).',
+          '- shownTo: department names, or "everyone".',
+          '- banners: how many banner images it has (they are uploaded in SigKitt; this chat cannot add images).',
         ].join('\n'),
         input_schema: obj({}),
       },
       run: async () => {
-        const rows = await db
-          .select({
-            id: signatureCampaigns.id,
-            name: signatureCampaigns.name,
-            linkUrl: signatureCampaigns.linkUrl,
-            isActive: signatureCampaigns.isActive,
-            startsAt: signatureCampaigns.startsAt,
-            endsAt: signatureCampaigns.endsAt,
-            rotationMode: signatureCampaigns.rotationMode,
-            memberName: signatureMembers.fullName,
-          })
-          .from(signatureCampaigns)
-          .leftJoin(signatureMembers, eq(signatureCampaigns.memberId, signatureMembers.id))
-          .where(eq(signatureCampaigns.brandId, brandId))
-          .orderBy(desc(signatureCampaigns.createdAt))
-          .limit(50);
-        const ids = rows.map((r) => r.id);
-        const bannerCounts = ids.length
-          ? await db
-              .select({ campaignId: signatureCampaignBanners.campaignId, n: count() })
-              .from(signatureCampaignBanners)
-              .where(inArray(signatureCampaignBanners.campaignId, ids))
-              .groupBy(signatureCampaignBanners.campaignId)
-          : [];
-        const bannersBy = new Map(bannerCounts.map((b) => [b.campaignId, Number(b.n)]));
+        const now = new Date();
+        const [campaigns, list] = await Promise.all([campaignsWithBanners(db, brandId, { endedToo: true, now }), departments()]);
         return {
-          count: rows.length,
-          campaigns: rows.map((r) => ({ ...r, bannerCount: bannersBy.get(r.id) ?? 0 })),
+          count: Math.min(campaigns.length, 50),
+          campaigns: campaigns.slice(0, 50).map((c) => ({
+            id: c.id,
+            name: c.name,
+            linkUrl: c.linkUrl,
+            state: campaignState(c, c.banners.length, now),
+            startsAt: c.startsAt,
+            endsAt: c.endsAt,
+            shownTo: c.departmentIds ? list.filter((d) => c.departmentIds!.includes(d.id)).map((d) => d.name) : 'everyone',
+            banners: c.banners.length,
+          })),
         };
       },
     },
@@ -172,302 +256,341 @@ export function signatureTools(ctx: ToolModuleCtx): ToolEntry[] {
       def: {
         name: 'add_signature_members',
         description: [
-          'Propose adding one or MORE email-signature team members (seats) to this brand in a single action — use it for bulk imports too (e.g. from an attached CSV: map the columns to the member fields, then pass every row in ONE call). This surfaces a confirm card; nothing is created until the USER clicks confirm.',
-          'THIS IS A PAID ACTION: seats are billed monthly per member beyond the free allowance. The tool computes the exact billing impact (how many of the new seats are billable, the per-seat price, and the card that will be charged) and shows it on the confirm card — but YOU must also state it plainly in your reply, using the pricing-disclosure pattern from your instructions, BEFORE or alongside calling this tool. Never present adding members as free.',
-          'Validation, or the call returns { error }: members must be an array of 1–50 entries; each needs a non-empty fullName; email (when given) must be valid. Duplicate emails within the batch, or matching an existing member, are rejected so the same person is not imported twice.',
-          'Returns { status: "awaiting_confirmation", billing } on success — billing restates the money impact so you can quote it. NOTHING is created until the user confirms. If the owner is not subscribed yet and has no card on file, confirming opens Stripe Checkout first.',
+          "Propose adding people to SigKitt (one or MANY in one action — use it for CSV imports too: map the columns, then pass every row in ONE call). Each new person gets an email with the steps to install their signature. Someone already in SigKitt is moved to the department instead (no new seat). This surfaces a confirm card; nothing happens until the USER confirms.",
+          'THIS IS A PAID ACTION: every NEW person is one seat, billed monthly to the brand owner. The tool returns the exact cost; state it plainly in your reply, using the pricing-disclosure pattern from your instructions. Never present adding people as free. Only the owner or an admin may add new people.',
+          'Validation, or the call returns { error }: 1–200 people; each needs a valid email (their steps go there). Read get_signature_settings for department ids; omit departmentId for the main one.',
+          'Returns { status: "awaiting_confirmation", billing }.',
         ].join('\n'),
         input_schema: obj(
           {
+            departmentId: { type: 'string', description: 'The SigKitt department they join (from get_signature_settings). Omit for the main department.' },
             members: {
               type: 'array',
               items: {
                 type: 'object',
-                properties: SIGNATURE_MEMBER_FIELD_PROPS,
-                required: ['fullName'],
+                properties: {
+                  email: { type: 'string', description: 'Their work email. Required: the install steps go there.' },
+                  ...PERSON_PROPS,
+                },
+                required: ['email'],
                 additionalProperties: false,
               },
-              description: 'The members to add (1–50). Provide every field you know; omit unknown fields rather than inventing values.',
+              description: 'The people to add (1–200). Give every field you know; omit unknown fields rather than inventing values.',
             },
           },
           ['members'],
         ),
       },
       run: async (input: Record<string, unknown>, toolUseId: string) => {
-        const rawMembers = Array.isArray(input.members) ? input.members : [];
-        if (rawMembers.length === 0) return { error: 'Provide at least one member to add.' };
-        if (rawMembers.length > 50) return { error: 'Add at most 50 members in one action.' };
-        const members: Record<string, string>[] = [];
-        const batchEmails = new Set<string>();
-        for (let i = 0; i < rawMembers.length; i++) {
-          const raw = rawMembers[i];
-          if (!raw || typeof raw !== 'object') return { error: `Member ${i + 1} must be an object.` };
-          const cleaned = cleanSignatureMember(raw as Record<string, unknown>, `Member ${i + 1}`);
-          if ('error' in cleaned) return { error: cleaned.error };
-          const email = cleaned.member.email?.toLowerCase();
-          if (email) {
-            if (batchEmails.has(email)) return { error: `Member ${i + 1}: "${email}" appears more than once in this batch.` };
-            batchEmails.add(email);
+        const refused = await refusal('Editor', 'add people to SigKitt');
+        if (refused) return { error: refused };
+        const department = await pickDepartment(input.departmentId);
+        if ('error' in department) return department;
+        const raw = Array.isArray(input.members) ? input.members : [];
+        if (!raw.length) return { error: 'Give at least one person to add.' };
+        if (raw.length > 200) return { error: 'Add up to 200 people at a time.' };
+
+        const emails: string[] = [];
+        const details: Record<string, string>[] = [];
+        for (const [i, row] of raw.entries()) {
+          if (!row || typeof row !== 'object') return { error: `Person ${i + 1} must be an object.` };
+          const r = row as Record<string, unknown>;
+          const email = String(r.email ?? '').trim().toLowerCase();
+          const problem = emailProblem(email);
+          if (problem) return { error: `Person ${i + 1}: ${problem}` };
+          if (emails.includes(email)) continue;
+          emails.push(email);
+          const own: Record<string, string> = { email };
+          for (const key of IMPORT_FIELDS) {
+            const v = r[key];
+            if (typeof v === 'string' && v.trim()) own[key] = v.trim().slice(0, 300);
           }
-          members.push(cleaned.member);
-        }
-        // Reject emails that already exist on this brand's roster so a re-run
-        // of a CSV import doesn't duplicate people.
-        if (batchEmails.size) {
-          const existing = await db
-            .select({ email: signatureMembers.email })
-            .from(signatureMembers)
-            .where(eq(signatureMembers.brandId, brandId));
-          const existingEmails = new Set(existing.map((e) => e.email?.toLowerCase()).filter(Boolean));
-          const dupes = [...batchEmails].filter((e) => existingEmails.has(e));
-          if (dupes.length) return { error: `Already on the roster: ${dupes.join(', ')}. Remove them from the batch (use update_signature_member to edit existing members).` };
+          details.push(own);
         }
 
-        // Billing impact: seats are owner-wide, first SIGNATURES_FREE_ALLOWANCE free.
-        const ownerId = await brandOwnerId(db, brandId);
-        if (!ownerId) return { error: 'Brand owner not found.' };
-        const [currentSeats, subscribed, offer, card, exempt] = await Promise.all([
-          countOwnerSignatureMembers(db, ownerId),
-          brandHasFeature(db, brandId, FEATURE_KEYS.EMAIL_SIGNATURES),
-          getSignaturesOffer(db),
-          getOwnerCardOnFile(db, brandId),
-          isBetaUser(db, ownerId),
+        const [known, list] = await Promise.all([
+          db
+            .select({ email: sql<string>`lower(${signatureMembers.email})`, departmentId: signatureMembers.departmentId })
+            .from(signatureMembers)
+            .where(and(eq(signatureMembers.brandId, brandId), inArray(sql`lower(${signatureMembers.email})`, emails))),
+          departments(),
         ]);
-        const billableNow = signaturesBillableUnits(currentSeats);
-        const billableAfter = signaturesBillableUnits(currentSeats + members.length);
-        // An exempt owner is never billed — every seat reads as free (and the
-        // exemption itself is never named).
-        const addedBillable = exempt ? 0 : billableAfter - billableNow;
-        const unit = offer?.unitAmount ?? null;
-        const currency = offer?.currency ?? 'AUD';
-        const monthlyDelta = unit != null ? unit * addedBillable : null;
-        const priceText = unit != null ? `$${unit.toFixed(2)} ${currency}/seat/month` : 'the current per-seat monthly rate';
-        let summary: string;
-        if (exempt) {
-          summary = `Adding ${members.length} member${members.length > 1 ? 's' : ''} is included on this brand's current plan — no additional charge.`;
-        } else if (addedBillable === 0) {
-          summary = `Adding ${members.length} member${members.length > 1 ? 's' : ''} requires no additional charge.`;
-        } else {
-          const deltaText = monthlyDelta != null ? `$${monthlyDelta.toFixed(2)} ${currency}/month` : `${addedBillable} × ${priceText}`;
-          summary = subscribed
-            ? `Adding ${members.length} member${members.length > 1 ? 's' : ''} adds ${addedBillable} billable seat${addedBillable > 1 ? 's' : ''} (${deltaText}) to the existing Signatures subscription, charged to ${cardPhrase(card)}.`
-            : card
-              ? `Adding ${members.length} member${members.length > 1 ? 's' : ''} starts the Signatures subscription: ${addedBillable} billable seat${addedBillable > 1 ? 's' : ''} at ${priceText} (${deltaText}), charged to ${cardPhrase(card)}.`
-              : `Adding ${members.length} member${members.length > 1 ? 's' : ''} requires the Signatures subscription (${addedBillable} billable seat${addedBillable > 1 ? 's' : ''} at ${priceText}). No card is on file, so Stripe Checkout will open to collect payment.`;
+        const here = known.filter((k) => departmentFor(list, k.departmentId).id === department.id).map((k) => k.email);
+        const moving = known.filter((k) => !here.includes(k.email)).map((k) => k.email);
+        const fresh = emails.filter((e) => !known.some((k) => k.email === e));
+        if (!fresh.length && !moving.length) return { error: `${plural(here.length, 'person is', 'people are')} already in ${department.name}. Nothing to add.` };
+        if (fresh.length) {
+          const needsAdmin = await refusal('Admin', 'add new people');
+          if (needsAdmin) return { error: needsAdmin };
         }
+
+        const terms = await seatTerms(db, (await brand())!.ownerId);
+        const monthlyDelta = terms.each === null ? null : terms.each * fresh.length;
+        const parts: string[] = [];
+        if (fresh.length) {
+          parts.push(
+            terms.each === 0
+              ? `Adds ${plural(fresh.length, 'person', 'people')} to ${department.name} at no extra cost.`
+              : `Adds ${plural(fresh.length, 'seat', 'seats')} to ${department.name}${
+                  monthlyDelta === null ? '' : fresh.length === 1 ? ` (${money(monthlyDelta, terms.currency)} a month)` : ` (${money(monthlyDelta, terms.currency)} a month, ${money(terms.each!, terms.currency)} each)`
+                }.`,
+          );
+          parts.push(terms.needsCard ? 'There is no card yet, so they wait until the owner adds one in SigKitt billing; then their steps are emailed.' : 'Each gets an email with their install steps.');
+        }
+        if (moving.length) parts.push(`${plural(moving.length, 'person moves', 'people move')} here from another department (no new seat).`);
+        if (here.length) parts.push(`${plural(here.length, 'is', 'are')} already here and skipped.`);
         const billing: ActionBilling = {
-          summary,
+          summary: parts.join(' '),
           monthlyDelta,
-          currency,
-          cardBrand: card?.brand ?? null,
-          cardLast4: card?.last4 ?? null,
-          requiresCheckout: addedBillable > 0 && !subscribed,
+          currency: terms.currency,
+          cardBrand: null,
+          cardLast4: null,
+          requiresCheckout: false,
         };
+        const going = [...fresh, ...moving];
         pendingActions.push({
           kind: 'add_signature_members',
           toolUseId,
           payload: {
-            members,
+            departmentId: department.id,
+            departmentName: department.name,
+            emails: going,
+            details: details.filter((d) => fresh.includes(d.email!)),
+            agreedSeats: fresh.length,
+            members: details.filter((d) => going.includes(d.email!)).map((d) => ({ fullName: d.fullName ?? d.email, jobTitle: d.jobTitle, email: d.email })),
             billing,
-            // For the confirm step's subscribe-then-add path when the owner
-            // isn't subscribed yet.
-            priceId: offer?.priceId ?? null,
           },
         });
-        return {
-          status: 'awaiting_confirmation',
-          billing,
-          note: `Confirm card surfaced to the user with ${members.length} member(s). NOTHING is created until they confirm. State the billing impact plainly in your reply.`,
-        };
+        return { status: 'awaiting_confirmation', billing, note: 'Confirm card shown. Nothing happens until the user confirms. State the cost plainly in your reply.' };
       },
     },
     {
       def: {
         name: 'update_signature_member',
         description: [
-          "Propose editing an existing email-signature member's details (name, title, contact fields, social links). This surfaces a confirm card; the change is only applied when the USER clicks confirm. Use list_signature_members to find the memberId, and provide ONLY the fields you want to change. Editing a member does not change billing.",
-          'Validation, or the call returns { error }: the member must belong to this brand; fullName (when provided) cannot be empty; email (when provided) must be valid — pass an empty string to clear an optional field. Returns { status: "awaiting_confirmation" } on success — nothing changes until the user confirms.',
+          "Propose filling in or correcting someone's details in SigKitt (name, job title, phone, mobile, LinkedIn, the team name printed on the signature). This surfaces a confirm card; nothing changes until the USER confirms. Use list_signature_members for the memberId and give ONLY the fields to change; an empty string clears an optional field. Free.",
+          'Their email cannot be changed here (it is where their steps go). After a change, people who already installed their signature have to copy it again — offer send_signature_steps.',
+          'Returns { status: "awaiting_confirmation" } or { error }.',
         ].join('\n'),
-        input_schema: obj(
-          {
-            memberId: { type: 'string', description: "The member's id (from list_signature_members). Must belong to this brand." },
-            ...SIGNATURE_MEMBER_FIELD_PROPS,
-          },
-          ['memberId'],
-        ),
+        input_schema: obj({ memberId: { type: 'string', description: "The person's id from list_signature_members." }, ...PERSON_PROPS }, ['memberId']),
       },
       run: async (input: Record<string, unknown>, toolUseId: string) => {
+        const refused = await refusal('Editor', "change other people's details");
+        if (refused) return { error: refused };
         const memberId = String(input.memberId ?? '');
         const [m] = await db
           .select({ id: signatureMembers.id, fullName: signatureMembers.fullName })
           .from(signatureMembers)
-          .where(and(eq(signatureMembers.id, memberId), eq(signatureMembers.brandId, brandId)))
+          .where(and(eq(signatureMembers.brandId, brandId), sql`${signatureMembers.id}::text = ${memberId}`))
           .limit(1);
-        if (!m) return { error: 'That signature member does not belong to this brand.' };
+        if (!m) return { error: "That person isn't in this brand's SigKitt." };
         const data: Record<string, string> = {};
         const changes: Record<string, string> = {};
-        for (const f of SIGNATURE_MEMBER_FIELDS) {
+        for (const f of PERSON_FIELDS) {
           const v = input[f];
           if (v === undefined || v === null) continue;
           if (typeof v !== 'string') return { error: `${f} must be text.` };
           const t = v.trim();
-          if (f === 'fullName' && !t) return { error: 'fullName cannot be empty.' };
-          if (f === 'email' && t && !EMAIL_RE.test(t)) return { error: `"${t}" is not a valid email address.` };
+          if (f === 'fullName' && !t) return { error: 'They need a name, it is the first line.' };
           data[f] = t;
-          changes[SIGNATURE_MEMBER_FIELD_LABELS[f] ?? f] = t || '— cleared —';
+          changes[PERSON_LABELS[f]] = t || '— cleared —';
         }
-        if (Object.keys(data).length === 0) return { error: 'Provide at least one field to change.' };
-        pendingActions.push({
-          kind: 'update_signature_member',
-          // Spread the proposed fields to top-level so the confirm card can render
-          // them as editable inputs; `data` stays as the authoritative key list.
-          toolUseId,
-          payload: { memberId, memberName: m.fullName, ...data, data, changes },
-        });
-        return { status: 'awaiting_confirmation', note: 'Confirm card surfaced to the user. Nothing is changed until they confirm.' };
+        if (!Object.keys(data).length) return { error: 'Give at least one detail to change.' };
+        pendingActions.push({ kind: 'update_signature_member', toolUseId, payload: { memberId, memberName: m.fullName, ...data, data, changes } });
+        return { status: 'awaiting_confirmation', note: 'Confirm card shown. Nothing changes until the user confirms.' };
       },
     },
     {
       def: {
-        name: 'update_signature_settings',
+        name: 'design_signature_options',
         description: [
-          "Propose updating this brand's signature branding/template settings — the design every member's signature inherits (display name, tagline, colours, font, disclaimer, default template, website/address lines). This surfaces a confirm card; the change is only applied when the USER clicks confirm. Read get_signature_settings first and provide ONLY the fields you want to change. Free — no billing impact.",
-          'Validation, or the call returns { error }: at least one field is required; colour fields must be 6-digit hex like "#1a2b3c"; logoWidth must be 40–400. Returns { status: "awaiting_confirmation" } on success — nothing changes until the user confirms. (Logo image uploads are done in the Signatures app, not here.)',
+          "Design THREE signature options for a SigKitt department from a short brief (who it's for, an occasion, a look or a goal), using the brand's own colours, logo, people and live campaigns. Shows a card with the three designs; the user picks one and applies it to the department (with Undo). Use it whenever someone wants a new or different signature design, colours, template, festive look, a button, and so on. Free.",
+          'If the brief is too vague it returns { status: "needs_more", question, answers } — ask the user that question (offer the answers) and call again with a fuller brief.',
+          'Only owners, admins and editors may change a department\'s design. Returns { status: "awaiting_choice", options } or { error }.',
         ].join('\n'),
         input_schema: obj(
           {
-            brandDisplayName: { type: 'string', description: 'The brand name rendered on signatures.' },
-            brandTagline: { type: 'string', description: 'Tagline rendered under the brand name. Empty string to clear.' },
-            website: { type: 'string', description: 'Website URL rendered on signatures.' },
-            address: { type: 'string', description: 'Business address rendered on signatures. Empty string to clear.' },
-            primaryColor: { type: 'string', description: 'Primary accent colour as 6-digit hex (also recolours the social icons).' },
-            secondaryColor: { type: 'string', description: 'Secondary colour as 6-digit hex.' },
-            barColor: { type: 'string', description: 'Colour of the signature bottom bar as 6-digit hex.' },
-            barTextColor: { type: 'string', description: 'Text colour inside the bar as 6-digit hex.' },
-            fontFamily: { type: 'string', description: 'Font family name for signature text (e.g. "Arial", "Georgia").' },
-            logoWidth: { type: 'integer', description: 'Rendered logo width in pixels (40–400).' },
-            disclaimer: { type: 'string', description: 'Legal disclaimer text appended below the signature. Empty string to clear.' },
-            defaultTemplate: { type: 'string', description: 'The default signature template key (e.g. "classic").' },
+            brief: { type: 'string', description: `The user's idea in their words, max ${BRIEF_MAX} characters, e.g. "Christmas bookings for the kitchen team, festive but simple".` },
+            departmentId: { type: 'string', description: 'The department it is for (from get_signature_settings). Omit for the main department.' },
+            withCampaign: { type: 'boolean', description: 'Let designs show the live campaign banner. Default true.' },
           },
-          [],
+          ['brief'],
         ),
       },
       run: async (input: Record<string, unknown>, toolUseId: string) => {
-        const COLOR_FIELDS = ['primaryColor', 'secondaryColor', 'barColor', 'barTextColor'] as const;
-        const TEXT_FIELDS = ['brandDisplayName', 'brandTagline', 'website', 'address', 'fontFamily', 'disclaimer', 'defaultTemplate'] as const;
-        const data: Record<string, string | number> = {};
-        const changes: Record<string, string> = {};
-        for (const f of COLOR_FIELDS) {
-          const v = input[f];
-          if (v === undefined) continue;
-          if (typeof v !== 'string' || !HEX_COLOR.test(v)) return { error: `${f} must be a 6-digit hex colour like "#1a2b3c".` };
-          data[f] = v;
-          changes[SIGNATURE_SETTINGS_FIELD_LABELS[f] ?? f] = v;
+        const refused = await refusal('Editor', "change a department's signature design");
+        if (refused) return { error: refused };
+        const brief = String(input.brief ?? '').trim().slice(0, BRIEF_MAX);
+        if (brief.length < 4) return { status: 'needs_more', question: 'Who is it for, and is it for an occasion?', answers: ['A hiring post for everyone', 'Simple, no photo', 'Gift cards for Christmas'] };
+        const department = await pickDepartment(input.departmentId);
+        if ('error' in department) return department;
+        const b = (await brand())!;
+        try {
+          await assertRateLimits(
+            [
+              { key: `sigkitt:design:${userId}`, limit: 30, windowMs: HOUR },
+              { key: `sigkitt:design:brand:${brandId}`, limit: 150, windowMs: DAY },
+            ],
+            'That is a lot of designs in a short time. Try again in a little while.',
+          );
+        } catch (e) {
+          return { error: e instanceof Error ? e.message : 'Too many designs for now. Try again later.' };
         }
-        for (const f of TEXT_FIELDS) {
-          const v = input[f];
-          if (v === undefined || v === null) continue;
-          if (typeof v !== 'string') return { error: `${f} must be text.` };
-          data[f] = v.trim();
-          changes[SIGNATURE_SETTINGS_FIELD_LABELS[f] ?? f] = v.trim() || '— cleared —';
+
+        const now = new Date();
+        const [facts, people, campaigns] = await Promise.all([
+          factsFor(db, b, department, null, input.withCampaign !== false),
+          db
+            .select()
+            .from(signatureMembers)
+            .where(and(inDepartment(brandId, department), eq(signatureMembers.isActive, true)))
+            .orderBy(sql`${signatureMembers.photoUrl} is null`, asc(signatureMembers.createdAt)),
+          campaignsWithBanners(db, brandId, { endedToo: false, now }),
+        ]);
+        let answer: Awaited<ReturnType<typeof designOptions>>;
+        try {
+          answer = await designOptions({ db, brandId, userId: userId ?? b.ownerId }, facts, brief);
+        } catch (err) {
+          console.error('[ai] signature designs failed', err);
+          return { error: 'Could not design options just now. Nothing changed; try again in a moment.' };
         }
-        if (input.logoWidth !== undefined) {
-          const w = Number(input.logoWidth);
-          if (!Number.isFinite(w) || w < 40 || w > 400) return { error: 'logoWidth must be between 40 and 400 pixels.' };
-          data.logoWidth = Math.round(w);
-          changes[SIGNATURE_SETTINGS_FIELD_LABELS.logoWidth] = String(Math.round(w));
-        }
-        if (Object.keys(data).length === 0) return { error: 'Provide at least one setting to change.' };
-        pendingActions.push({
-          kind: 'update_signature_settings',
-          toolUseId,
-          payload: { data, changes },
+        if (answer.kind === 'question') return { status: 'needs_more', question: answer.question, answers: answer.answers };
+
+        // Drawn on someone real from the department, as SigKitt's own screen does.
+        const sample = people[0];
+        const person = sample
+          ? { fullName: sample.fullName, jobTitle: sample.jobTitle ?? '', email: sample.email ?? '', phone: sample.phone ?? '', photoUrl: sample.photoUrl ?? '', showPhoto: !!sample.photoUrl }
+          : { fullName: 'Your name', jobTitle: 'Your job title', photoUrl: '', showPhoto: false };
+        const live = campaignToShow(campaigns, department.id, null, now);
+        const base = { ...BLANK, ...departmentContent(department.look), ...person };
+        const options = answer.options.map((o) => {
+          const drawn: Record<string, unknown> = { ...base, ...o.design, ...(!person.photoUrl && { showPhoto: false }) };
+          const banner = live?.banners[0];
+          if (drawn.campaignBanner && banner) Object.assign(drawn, { showBanner: true, bannerUrl: banner.imageUrl, bannerLinkUrl: banner.linkUrl ?? live!.linkUrl ?? '' });
+          return { title: o.title, why: o.why, design: o.design, preview: drawn };
         });
-        return { status: 'awaiting_confirmation', note: 'Confirm card surfaced to the user. Nothing is changed until they confirm.' };
+        const installed = people.filter((p) => p.installedAt).length;
+        pendingActions.push({
+          kind: 'apply_signature_design',
+          toolUseId,
+          payload: { departmentId: department.id, departmentName: department.name, people: people.length, installed, brief, options },
+        });
+        return {
+          status: 'awaiting_choice',
+          department: department.name,
+          people: people.length,
+          options: options.map(({ title, why }) => ({ title, why })),
+          note: `A card with the three designs is shown. Nothing changes until the user applies one.${installed ? ` ${plural(installed, 'person has', 'people have')} it installed and will need to copy it again; the card offers to email them the steps.` : ''}`,
+        };
       },
     },
     {
       def: {
         name: 'create_signature_campaign',
         description: [
-          'Propose creating a SIGNATURE campaign — a rotating promotional banner appended to team members\' email signatures, with a click-through link and an optional schedule. NOTE: this is different from a LINK campaign (create_link_campaign), which is a short link whose destination changes by date — if the user asks to "create a campaign" and it is unclear which type they mean, ASK first. This surfaces a confirm card; the campaign is only created when the USER clicks confirm. Free — no billing impact. Banner IMAGES are uploaded afterwards in the Signatures app.',
-          'DUPLICATE GUARD: if the brand already has a SIMILAR signature campaign, the tool returns { status: "similar_exists", similar } instead of proposing anything — do NOT create; tell the user what exists and ask whether they want a new one anyway (then re-call with createAnyway: true) or to reuse the existing one.',
-          'Validation, or the call returns { error }: name is required (1–255 chars); linkUrl (when given) must be a valid URL; startsAt/endsAt (when given) must be ISO dates with endsAt after startsAt; memberId (when given) must be one of this brand\'s signature members. Returns { status: "awaiting_confirmation" } on success — nothing is created until the user confirms.',
+          "Propose creating a SIGNATURE campaign — a banner under the team's emails, with a link and optional dates. NOTE: different from a LINK campaign (create_link_campaign); if \"campaign\" is ambiguous, ASK first. This surfaces a confirm card; it is saved as a DRAFT when the user confirms, because a campaign needs its banner image, which is uploaded in SigKitt before it goes live. Free.",
+          'DUPLICATE GUARD: if a SIMILAR signature campaign exists it returns { status: "similar_exists", similar } instead — tell the user and ask; only then re-call with createAnyway: true.',
+          'Validation, or { error }: name 1–80 chars; linkUrl a valid http(s) URL; startsAt/endsAt ISO dates with endsAt after startsAt; departmentIds from get_signature_settings (omit for everyone).',
         ].join('\n'),
         input_schema: obj(
           {
-            name: { type: 'string', description: 'The campaign name (1–255 characters), e.g. "Spring Promo".' },
-            linkUrl: { type: 'string', description: 'The URL the banner clicks through to (must be a valid URL).' },
-            startsAt: { type: 'string', description: 'Optional ISO date/time the campaign starts showing (e.g. "2026-08-01"). Omit to start immediately.' },
-            endsAt: { type: 'string', description: 'Optional ISO date/time the campaign stops showing. Omit for no end date.' },
-            memberId: { type: 'string', description: "Optional member id (from list_signature_members) to scope the banner to ONE member's signature. Omit to show it on every member's signature." },
-            rotationMode: { type: 'string', description: 'How multiple banners rotate: "sequential" (default) or "random".', enum: ['sequential', 'random'] },
+            name: { type: 'string', description: 'Campaign name (1–80 characters), e.g. "Christmas bookings".' },
+            linkUrl: { type: 'string', description: 'Where the banner goes when clicked (http or https URL).' },
+            startsAt: { type: 'string', description: 'Optional ISO date it starts showing (e.g. "2026-12-05").' },
+            endsAt: { type: 'string', description: 'Optional ISO date it stops showing.' },
+            departmentIds: { type: 'array', items: { type: 'string' }, description: 'Only show it in these departments. Omit for everyone.' },
+            rotationMode: { type: 'string', enum: ['sequential', 'random'], description: 'How several banners take turns, by the day. Default sequential.' },
             ...CREATE_ANYWAY_PROP,
           },
           ['name'],
         ),
       },
       run: async (input: Record<string, unknown>, toolUseId: string) => {
-        const campName = String(input.name ?? '').trim();
-        if (!campName) return { error: 'A campaign name is required.' };
-        if (campName.length > 255) return { error: 'The campaign name must be 255 characters or fewer.' };
-        // Unless the user already confirmed, surface any SIMILAR existing campaign
-        // so the model can ask before creating a likely-duplicate.
+        const refused = await refusal('Editor', 'make SigKitt campaigns');
+        if (refused) return { error: refused };
+        const name = String(input.name ?? '').trim();
+        if (!name) return { error: 'A campaign name is required.' };
+        if (name.length > 80) return { error: 'The campaign name must be 80 characters or fewer.' };
         if (input.createAnyway !== true) {
-          const existing = await db
-            .select({ id: signatureCampaigns.id, name: signatureCampaigns.name })
-            .from(signatureCampaigns)
-            .where(eq(signatureCampaigns.brandId, brandId))
-            .limit(200);
-          const similar = findSimilarByName(campName, existing);
-          if (similar.length) {
-            return similarExistsResult('signature campaign', similar, 'To reuse an existing one instead, direct the user to it in the Signatures app.');
+          const campaigns = await campaignsWithBanners(db, brandId, { endedToo: true });
+          const similar = findSimilarByName(name, campaigns.map((c) => ({ id: c.id, name: c.name })));
+          if (similar.length) return similarExistsResult('signature campaign', similar, 'To reuse one instead, point the user to it in SigKitt → Campaigns.');
+        }
+        const payload: Record<string, unknown> = { name, rotationMode: input.rotationMode === 'random' ? 'random' : 'sequential' };
+        const changes: Record<string, string> = { Name: name };
+        const link = String(input.linkUrl ?? '').trim();
+        if (link) {
+          let url: URL;
+          try {
+            url = new URL(link);
+          } catch {
+            return { error: 'linkUrl is not a valid URL.' };
           }
+          if (url.protocol !== 'https:' && url.protocol !== 'http:') return { error: 'linkUrl must start with http:// or https://.' };
+          payload.linkUrl = url.toString();
+          changes['Banner link'] = url.toString();
         }
-        const payload: Record<string, unknown> = { name: campName };
-        const changes: Record<string, string> = { Name: campName };
-        if (input.linkUrl !== undefined && input.linkUrl !== null && String(input.linkUrl).trim()) {
-          const u = String(input.linkUrl).trim();
-          try { new URL(u); } catch { return { error: 'linkUrl is not a valid URL.' }; }
-          payload.linkUrl = u;
-          changes['Click-through URL'] = u;
-        }
-        const parseDate = (v: unknown, label: string): Date | { error: string } | null => {
+        const parse = (v: unknown, label: string): Date | { error: string } | null => {
           if (v === undefined || v === null || String(v).trim() === '') return null;
           const d = new Date(String(v));
-          if (Number.isNaN(d.getTime())) return { error: `${label} is not a valid date.` };
-          return d;
+          return Number.isNaN(d.getTime()) ? { error: `${label} is not a valid date.` } : d;
         };
-        const startsAt = parseDate(input.startsAt, 'startsAt');
+        const startsAt = parse(input.startsAt, 'startsAt');
         if (startsAt && 'error' in startsAt) return startsAt;
-        const endsAt = parseDate(input.endsAt, 'endsAt');
+        const endsAt = parse(input.endsAt, 'endsAt');
         if (endsAt && 'error' in endsAt) return endsAt;
         if (startsAt && endsAt && endsAt <= startsAt) return { error: 'endsAt must be after startsAt.' };
-        if (startsAt) { payload.startsAt = startsAt.toISOString(); changes['Starts'] = startsAt.toISOString().slice(0, 10); }
-        if (endsAt) { payload.endsAt = endsAt.toISOString(); changes['Ends'] = endsAt.toISOString().slice(0, 10); }
-        if (input.rotationMode !== undefined) {
-          const rm = String(input.rotationMode);
-          if (rm !== 'sequential' && rm !== 'random') return { error: 'rotationMode must be "sequential" or "random".' };
-          payload.rotationMode = rm;
-          changes['Rotation'] = rm;
+        if (endsAt && endsAt <= new Date()) return { error: 'The end date has already passed.' };
+        // Plain days: the card's date fields show and edit them as they are.
+        if (startsAt) payload.startsAt = changes.Starts = startsAt.toISOString().slice(0, 10);
+        if (endsAt) payload.endsAt = changes.Ends = endsAt.toISOString().slice(0, 10);
+        if (Array.isArray(input.departmentIds) && input.departmentIds.length) {
+          const list = await departments();
+          const wanted = (input.departmentIds as unknown[]).map(String);
+          const picked = list.filter((d) => wanted.includes(d.id));
+          if (picked.length !== new Set(wanted).size) return { error: `Unknown department. Departments: ${list.map((d) => `${d.name} (${d.id})`).join(', ')}.` };
+          payload.departmentIds = picked.map((d) => d.id);
+          changes['Shown to'] = picked.map((d) => d.name).join(', ');
+        } else {
+          changes['Shown to'] = 'Everyone';
         }
-        if (input.memberId !== undefined && input.memberId !== null && String(input.memberId).trim()) {
-          const memberId = String(input.memberId).trim();
-          const [m] = await db
-            .select({ id: signatureMembers.id, fullName: signatureMembers.fullName })
-            .from(signatureMembers)
-            .where(and(eq(signatureMembers.id, memberId), eq(signatureMembers.brandId, brandId)))
-            .limit(1);
-          if (!m) return { error: 'That memberId is not one of this brand\'s signature members.' };
-          payload.memberId = m.id;
-          changes['Scoped to member'] = m.fullName;
-        }
-        // Resolve the brand's signature workspace up-front (idempotent lazy
-        // provisioning, same as the signatures routers) so the confirm step has
-        // the id it needs without a second round-trip.
-        payload.signatureBrandId = await ensureBrandKit(db, brandId);
         pendingActions.push({ kind: 'create_signature_campaign', toolUseId, payload: { ...payload, changes } });
-        return { status: 'awaiting_confirmation', note: 'Confirm card surfaced to the user. Nothing is created until they confirm. Remind the user to upload the banner image(s) in the Signatures app afterwards.' };
+        return { status: 'awaiting_confirmation', note: 'Confirm card shown. It is saved as a draft; remind the user to add the banner image in SigKitt → Campaigns, then switch it on.' };
+      },
+    },
+    {
+      def: {
+        name: 'send_signature_steps',
+        description: [
+          "Propose emailing people their SigKitt install steps: the first steps for those who haven't installed, or \"copy it again\" for those whose design changed since they installed. Use it to nudge installs or after a design change. This surfaces a confirm card; nothing is sent until the USER confirms. Free.",
+          'Omit memberIds to send to everyone who still needs to (not installed, or needs to copy again). Returns { status: "awaiting_confirmation", count } or { error }.',
+        ].join('\n'),
+        input_schema: obj({ memberIds: { type: 'array', items: { type: 'string' }, description: 'Only these people (ids from list_signature_members).' } }),
+      },
+      run: async (input: Record<string, unknown>, toolUseId: string) => {
+        const refused = await refusal('Editor', 'email install steps to other people');
+        if (refused) return { error: refused };
+        const [list, everyone] = await Promise.all([departments(), db.select().from(signatureMembers).where(eq(signatureMembers.brandId, brandId))]);
+        // Someone waiting for a card has no signature to install yet.
+        const people = everyone.filter((p) => p.isActive);
+        if (!people.length) {
+          return { error: everyone.length ? 'Nobody’s seat has started yet: they are waiting for the owner to add a card in SigKitt billing. Their steps go out by themselves then.' : 'There is nobody in SigKitt yet.' };
+        }
+        const asked = Array.isArray(input.memberIds) ? (input.memberIds as unknown[]).map(String) : null;
+        const chosen = people.filter((p) =>
+          asked ? asked.includes(p.id) : installStatus(p, departmentFor(list, p.departmentId).designChangedAt) !== 'installed',
+        );
+        const withEmail = chosen.filter((p) => p.email);
+        if (!withEmail.length) {
+          return { error: asked ? 'None of those people are active in SigKitt with an email address.' : 'Everyone has installed the latest design. Nobody needs the steps.' };
+        }
+        const again = withEmail.filter((p) => p.installedAt).length;
+        pendingActions.push({
+          kind: 'send_signature_steps',
+          toolUseId,
+          payload: { ids: withEmail.map((p) => p.id), names: withEmail.map((p) => p.fullName), again, first: withEmail.length - again },
+        });
+        return { status: 'awaiting_confirmation', count: withEmail.length, note: 'Confirm card shown. Nothing is sent until the user confirms.' };
       },
     },
   ];

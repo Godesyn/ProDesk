@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'wouter';
-import { Palette, BookOpen, FileBox, LayoutTemplate, Share2, ChevronRight, Loader2, Check, X } from 'lucide-react';
+import { Palette, BookOpen, FileBox, LayoutTemplate, Share2, ChevronRight, Loader2, Check, X } from '../../components/icons';
 import { toast } from 'sonner';
 import { toastError } from '../../lib/errors';
 import { useTRPC } from '../../lib/trpc';

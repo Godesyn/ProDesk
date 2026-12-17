@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import { supabase } from '../../lib/supabase';
 import { subscribeResilient } from '../../lib/resilient-channel';
-import { ChevronDown, ChevronRight, Plus, Users, Mail, MailX } from 'lucide-react';
+import { ChevronDown, ChevronRight, Plus, Users, Mail, MailX } from '../../components/icons';
 import { toast } from 'sonner';
 import { toastError } from '../../lib/errors';
 import { useTRPC } from '../../lib/trpc';

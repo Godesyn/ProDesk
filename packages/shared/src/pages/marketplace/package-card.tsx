@@ -1,4 +1,4 @@
-import { LayoutGrid } from 'lucide-react';
+import { LayoutGrid } from '../../components/icons';
 import { useQuery } from '@tanstack/react-query';
 import { AppItemCard } from '../../components/ui/app-item-card';
 import { useTRPC } from '../../lib/trpc';

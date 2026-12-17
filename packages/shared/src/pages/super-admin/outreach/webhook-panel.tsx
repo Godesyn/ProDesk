@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Check, Copy } from 'lucide-react';
+import { Check, Copy } from '../../../components/icons';
 import { useTRPC } from '../../../lib/trpc';
 import { toastError } from '../../../lib/errors';
 import { cn } from '../../../lib/utils';

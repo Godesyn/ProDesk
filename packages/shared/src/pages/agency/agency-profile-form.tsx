@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Check, X, Loader2 } from 'lucide-react';
+import { Check, X, Loader2 } from '../../components/icons';
 import { toast } from 'sonner';
 import { useTRPC } from '../../lib/trpc';
 import { Input } from '../../components/ui/input';

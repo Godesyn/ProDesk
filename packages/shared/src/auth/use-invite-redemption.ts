@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useLocation } from 'wouter';
 import { toast } from 'sonner';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -25,14 +25,17 @@ export const INVITE_TOKEN_KEY = 'pd_invite_token';
  *                 connection once a profile exists) and cleared there.
  *
  * Called once near the top of App so it runs on every route regardless of branch.
+ * Returns true while an invite is being accepted: the person has no team yet, so
+ * an app can wait instead of showing them "create your first brand".
  */
-export function useInviteRedemption(): void {
+export function useInviteRedemption(): boolean {
   const trpc = useTRPC();
   const qc = useQueryClient();
   const [, navigate] = useLocation();
   const { data: user } = useCurrentUser();
   const redeem = useMutation(trpc.auth.redeemInvite.mutationOptions());
   const handled = useRef(false);
+  const [settled, setSettled] = useState(false);
 
   // Capture the token as soon as it appears in the URL (before any navigation drops it).
   useEffect(() => {
@@ -49,11 +52,12 @@ export function useInviteRedemption(): void {
 
     redeem
       .mutateAsync({ token })
-      .then((res) => {
+      .then(async (res) => {
         if (res.kind === 'staff') {
           localStorage.removeItem(INVITE_TOKEN_KEY);
+          // Everything loaded so far was for someone without this team.
+          await qc.invalidateQueries();
           toast.success('Invitation accepted');
-          qc.invalidateQueries({ queryKey: trpc.auth.me.queryKey() });
           navigate('/'); // App resolves the staff dashboard from the refreshed role
         } else if (res.kind === 'contractor') {
           if (res.alreadyContractor) {
@@ -93,7 +97,14 @@ export function useInviteRedemption(): void {
       .catch(() => {
         // Transient failure (e.g. network) — clear the guard so a later load retries.
         handled.current = false;
-      });
+      })
+      .finally(() => setSettled(true));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id, user?.isEmailVerified]);
+
+  return (
+    !settled &&
+    !!user?.isEmailVerified &&
+    (redeem.isPending || redeem.isSuccess || !!localStorage.getItem(INVITE_TOKEN_KEY))
+  );
 }

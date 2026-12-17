@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Briefcase, Building2, Search, MoreHorizontal, LogOut } from 'lucide-react';
+import { Briefcase, Building2, Search, MoreHorizontal, LogOut } from '../components/icons';
 import { toast } from 'sonner';
 import { toastError } from '../lib/errors';
 import { useTRPC } from '../lib/trpc';

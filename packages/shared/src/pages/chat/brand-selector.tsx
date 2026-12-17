@@ -1,4 +1,4 @@
-import { ChevronDown, Lock, Store } from 'lucide-react';
+import { ChevronDown, Lock, Store } from '../../components/icons';
 import {
   DropdownMenu,
   DropdownMenuTrigger,

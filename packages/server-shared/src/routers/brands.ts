@@ -1,10 +1,13 @@
 import { z } from 'zod';
-import { and, eq, isNull, ne, inArray, ilike } from 'drizzle-orm';
+import { and, eq, isNull, ne, inArray, ilike, sql } from 'drizzle-orm';
 import { TRPCError } from '@trpc/server';
 import { router, publicProcedure, protectedProcedure } from '../trpc/trpc.js';
-import { brands, userBrands, projects, brandAgencyConnections, staff, proposals, users, agencies, brandNotes } from '../db/schema.js';
+import { brands, userBrands, projects, brandAgencyConnections, staff, proposals, users, agencies, brandNotes, signatureMembers } from '../db/schema.js';
 import { assertBrandAccess } from '../trpc/permissions.js';
 import { checkBusinessNameAvailable } from '../lib/business-name.js';
+import { sendEmail } from '../modules/email/mailer.js';
+import { emailBaseUrl } from '../modules/email/branding.js';
+import { buildDeskReadyEmail } from '../modules/email/auth-emails.js';
 import { ensureDerivedAgency } from '../modules/agency/derive.js';
 import { applyDefaultFormsToBrand } from '../modules/spot/provision.js';
 import { ensureBrandAiThread } from '../modules/chat/threads.js';
@@ -14,6 +17,7 @@ import { enabledFamilies, listFamilies } from '../modules/ai/providers/registry.
 import type { ProviderFamily } from '../modules/ai/providers/types.js';
 import { getDisabledFamilies } from '../modules/ai/provider-config.js';
 import type { DB } from '../db/index.js';
+import { isTimeZone } from '../modules/desk/time-zone.js';
 
 /**
  * Mirror a brand's logo URLs into the document locker's Public Brand Assets.
@@ -40,13 +44,36 @@ async function recordBrandLogos(db: DB, brandId: string, urls: string[]): Promis
   );
 }
 
+/** "Your desk is ready" — once, when the account's first brand is created. */
+async function sendDeskReadyEmail(
+  db: DB,
+  user: { id: string; email: string; firstName: string | null },
+  brandName: string,
+  clientOrigin: string,
+): Promise<void> {
+  const owned = await db
+    .select({ brandId: userBrands.brandId })
+    .from(userBrands)
+    .where(eq(userBrands.userId, user.id))
+    .limit(2);
+  if (owned.length !== 1) return;
+  await sendEmail({
+    to: user.email,
+    ...buildDeskReadyEmail({
+      firstName: user.firstName,
+      brandName,
+      deskUrl: emailBaseUrl(clientOrigin),
+    }),
+  });
+}
+
 export const brandsRouter = router({
   // Brands the user can act as: those they OWN (userBrands) plus those they're
   // ACTIVE STAFF of (staff table). The innerJoin on staff.brandId naturally drops
   // agency-staff rows (null brandId). Deduped by id since a user may be both.
   mine: protectedProcedure.query(async ({ ctx }) => {
     const userId = ctx.user.id;
-    const [owned, staffed] = await Promise.all([
+    const [owned, staffed, signing] = await Promise.all([
       ctx.db
         .select({ brand: brands })
         .from(userBrands)
@@ -57,7 +84,13 @@ export const brandsRouter = router({
         .from(staff)
         .innerJoin(brands, eq(staff.brandId, brands.id))
         .where(and(eq(staff.userId, userId), eq(staff.status, 'active'))),
+      ctx.db
+        .select({ brandId: signatureMembers.brandId })
+        .from(signatureMembers)
+        .where(eq(sql`lower(${signatureMembers.email})`, ctx.user.email.toLowerCase())),
     ]);
+    /** Not a staff permission: they have a signature there, so SigKitt opens for that alone. */
+    const ownSignature = (brandId: string) => (signing.some((s) => s.brandId === brandId) ? ['ownSignature'] : []);
     // Each brand carries the caller's access to it — `isOwner` (owners bypass all
     // permission checks) and the granular staff `permissions`. This lets a
     // brand-only frontend hide brands where a staffer holds NONE of that tool's
@@ -70,7 +103,7 @@ export const brandsRouter = router({
     type BrandAccess = typeof brands.$inferSelect & { isOwner: boolean; permissions: string[] };
     const byId = new Map<string, BrandAccess>();
     for (const { brand, permissions } of staffed)
-      byId.set(brand.id, { ...brand, isOwner: brand.ownerId === userId, permissions: permissions ?? [] });
+      byId.set(brand.id, { ...brand, isOwner: brand.ownerId === userId, permissions: [...(permissions ?? []), ...ownSignature(brand.id)] });
     for (const { brand } of owned) {
       const prev = byId.get(brand.id);
       byId.set(brand.id, { ...brand, isOwner: brand.ownerId === userId, permissions: prev?.permissions ?? [] });
@@ -85,6 +118,7 @@ export const brandsRouter = router({
   dashboardStats: protectedProcedure
     .input(z.object({ brandId: z.string().uuid() }))
     .query(async ({ ctx, input }) => {
+      await assertBrandAccess(ctx, input.brandId);
       const b = input.brandId;
       const [activeProjects, connectedAgencies, teamMembers, pendingProposals, clientApprovalProjects] = await Promise.all([
         ctx.db.$count(projects, and(eq(projects.brandId, b), ne(projects.status, 'completed'), isNull(projects.deletedAt))),
@@ -155,6 +189,9 @@ export const brandsRouter = router({
         phone: z.string().trim().optional(),
         id: z.string().uuid().optional(),
         referralToken: z.string().optional(),
+        /** Set by the sign-up flow's "Name your brand" step: the first brand
+         *  finishes the sign-up, so it sends the "Your desk is ready" email. */
+        finishesSignup: z.boolean().optional(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -194,6 +231,11 @@ export const brandsRouter = router({
         console.error('[brands] AI thread creation failed', (e as Error).message);
         return null;
       });
+      if (input.finishesSignup) {
+        await sendDeskReadyEmail(ctx.db, ctx.user, brand.businessName, ctx.clientOrigin).catch((e) => {
+          console.error('[brands] desk-ready email failed', (e as Error).message);
+        });
+      }
       return { ...brand, chatbotThreadId: aiThreadId ?? null };
     }),
 
@@ -214,6 +256,7 @@ export const brandsRouter = router({
         website: z.string().optional(),
         phone: z.string().optional(),
         address: z.string().optional(),
+        timeZone: z.string().refine(isTimeZone, 'Pick a time zone from the list.').optional(),
         abn: z.string().optional(),
         industry: z.string().optional(),
         yearFounded: z.string().optional(),

@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocation } from 'wouter';
 import { toast } from 'sonner';
 import { toastError } from '../lib/errors';
-import { UserCog, ArrowLeft, LifeBuoy } from 'lucide-react';
+import { UserCog, ArrowLeft, LifeBuoy } from '../components/icons';
 import { useTRPC } from '../lib/trpc';
 import { useCurrentUser } from '../auth/auth-context';
 import { Button } from '../components/ui/button';

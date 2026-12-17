@@ -1,165 +1,32 @@
 /**
- * Shared signature types + template/typography catalogues.
- *
- * Extracted from the SIGKITT client so BOTH the Signatures frontend and the
- * dashboard Brand Kit render from the SAME source (the "In use → Signatures"
- * preview is byte-identical to the signature app). The client-only localStorage
- * / saved-workspace / brand-template helpers stay in
- * clients/signatures/src/lib/signatureTypes.ts and re-export from here.
+ * The signature itself is described once, next to the rules for putting one
+ * together, in @server/modules/signatures/content. Here: the catalogues the
+ * screens choose from. Used by SigKitt and by the dashboard's brand kit.
  */
+import { BLANK, type SignatureFields, type TemplateId } from '@server/modules/signatures/content';
 
-export interface SignatureData {
-  // Personal Info
-  fullName: string;
-  jobTitle: string;
-  department: string;
-  company: string;
-
-  // Contact
-  email: string;
-  phone: string;
-  mobile: string;
-  website: string;
-  address: string;
-
-  // Social Links
-  linkedin: string;
-  twitter: string;
-  instagram: string;
-  github: string;
-  youtube: string;
-  facebook: string;
-  spotify: string;
-  pinterest: string;
-  tiktok: string;
-  googleMaps: string;
-  googleReviews: string;
-  trustpilot: string;
-  tripadvisor: string;
-  uberEats: string;
-  deliveroo: string;
-  expedia: string;
-  rss: string;
-  amazon: string;
-  websiteLink: string;
-
-  // Appearance
-  template: TemplateId;
-  primaryColor: string;
-  secondaryColor: string;
-  fontFamily: string;
-  fontSize: string;
-
-  // Photo
-  photoUrl: string;
-  photoLinkUrl: string; // URL to open when headshot is clicked
-  photoShape: 'circle' | 'square' | 'rounded';
-  showPhoto: boolean;
-
-  // Logo
-  logoUrl: string;
-  logoLinkUrl: string; // URL to open when company logo is clicked
-  showLogo: boolean;
-  logoWidth: number; // px, 40–240
-
-  // Banner
-  bannerUrl: string;
-  bannerLinkUrl: string;
-  showBanner: boolean;
-  bannerWidth: number; // px, 200–600
-
-  // Custom
-  customCta: string;
-  customCtaUrl: string;
-  disclaimer: string;
-
-  // Image Card template extras
-  brandDisplayName: string; // Kept for backward compat; now stores bar logo data URL
-  barLogoUrl: string; // PNG logo shown top-left in the Image Card colour bar
-  barLogoLinkUrl: string; // URL to open when bar logo is clicked
-  brandTagline: string; // Small text bottom-left of bar (e.g. "LOCAL MOVES DIFFERENT")
-  barColor: string; // Colour bar background (e.g. orange)
-  barTextColor: string; // Text/icon colour on the bar (e.g. dark navy)
-  poweredByLogoUrl: string; // Secondary logo bottom-right
-  poweredByLinkUrl: string; // URL to open when powered-by logo is clicked
-  poweredByLabel: string; // Label above secondary logo (e.g. "POWERED BY")
-  imageCardWidth: number; // Total card width in px (default 600)
-  cardRadius: number; // Border-radius on the Branded Card container in px (0 = square)
-
-  // Verdiict integration
-  verdiictUrl: string; // URL for "Get a Review" CTA
-  verdiictReviewsUrl: string; // URL for "See our reviews" link
-}
-
-export type TemplateId =
-  | 'classic'
-  | 'modern'
-  | 'minimal'
-  | 'bold'
-  | 'corporate'
-  | 'imagecard'
-  | 'hub'
-  | 'brandedcard';
+export type { TemplateId };
+export type SignatureData = SignatureFields;
 
 export interface Template {
   id: TemplateId;
   name: string;
   description: string;
-  previewColor: string;
+  /** Made around a photo. The others are for words alone. */
+  photo: boolean;
+  /** Looks the same in Outlook for Windows, which draws no round corners. */
+  outlook: boolean;
 }
 
 export const TEMPLATES: Template[] = [
-  {
-    id: 'classic',
-    name: 'Classic',
-    description: 'Timeless horizontal layout with a left-aligned photo',
-    previewColor: '#0E0E0C',
-  },
-  {
-    id: 'modern',
-    name: 'Modern',
-    description: 'Clean vertical divider with bold name treatment',
-    previewColor: '#333333',
-  },
-  {
-    id: 'minimal',
-    name: 'Minimal',
-    description: 'Text-only, ultra-clean with a subtle accent line',
-    previewColor: '#555555',
-  },
-  {
-    id: 'bold',
-    name: 'Bold',
-    description: 'Strong color block header with high contrast',
-    previewColor: '#b6b6b6',
-  },
-  {
-    id: 'corporate',
-    name: 'Corporate',
-    description: 'Professional two-column layout with logo prominence',
-    previewColor: '#888888',
-  },
-  {
-    id: 'imagecard',
-    name: 'Image Card',
-    description:
-      'Photo overlapping a bold colour bar — brand-forward real estate style',
-    previewColor: '#AAAAAA',
-  },
-  {
-    id: 'hub',
-    name: 'Hub',
-    description:
-      'Platform-forward layout with a labelled icon grid for all your social channels and review sites',
-    previewColor: '#6366F1',
-  },
-  {
-    id: 'brandedcard',
-    name: 'Branded Card',
-    description:
-      'Full-bleed colour card — logo top-left, socials top-right, secondary logo bottom-left, website bottom-right',
-    previewColor: '#0E0E0C',
-  },
+  { id: 'classic', name: 'Classic', description: 'Timeless horizontal layout with a left-aligned photo', photo: true, outlook: true },
+  { id: 'modern', name: 'Modern', description: 'Clean vertical divider with bold name treatment', photo: true, outlook: true },
+  { id: 'brandedcard', name: 'Branded card', description: 'Your details above a card in your colour, with your logo', photo: false, outlook: false },
+  { id: 'minimal', name: 'Minimal', description: 'Text-only, ultra-clean with a subtle accent line', photo: false, outlook: true },
+  { id: 'bold', name: 'Bold', description: 'Strong colour block with high contrast', photo: true, outlook: false },
+  { id: 'corporate', name: 'Corporate', description: 'Professional two-column layout with logo prominence', photo: true, outlook: true },
+  { id: 'imagecard', name: 'Image card', description: 'Your photo standing on a bold colour bar', photo: true, outlook: false },
+  { id: 'hub', name: 'Hub', description: 'A labelled grid for all your social channels and review sites', photo: true, outlook: true },
 ];
 
 /**
@@ -192,76 +59,30 @@ export const FONT_OPTIONS = [
   { value: "'IBM Plex Sans', Helvetica, Arial, sans-serif", label: 'IBM Plex Sans' },
 ];
 
-export const FONT_SIZE_OPTIONS = [
+export const FONT_SIZE_OPTIONS: { value: SignatureData['fontSize']; label: string }[] = [
   { value: '12px', label: 'Small (12px)' },
   { value: '13px', label: 'Medium (13px)' },
   { value: '14px', label: 'Large (14px)' },
 ];
 
+/** A made-up person, to show what a signature looks like before anyone has one. */
 export const DEFAULT_SIGNATURE: SignatureData = {
+  ...BLANK,
   fullName: 'Alex Johnson',
   jobTitle: 'Senior Product Designer',
   department: 'Product & Design',
   company: 'Acme Corporation',
   email: 'alex@acmecorp.com',
   phone: '+1 (555) 234-5678',
-  mobile: '',
   website: 'https://acmecorp.com',
   address: '123 Business Ave, San Francisco, CA 94105',
   linkedin: 'https://linkedin.com/in/alexjohnson',
-  twitter: '',
-  instagram: '',
-  github: '',
-  youtube: '',
-  facebook: '',
-  spotify: '',
-  pinterest: '',
-  tiktok: '',
-  googleMaps: '',
-  googleReviews: '',
-  trustpilot: '',
-  tripadvisor: '',
-  uberEats: '',
-  deliveroo: '',
-  expedia: '',
-  rss: '',
-  amazon: '',
-  websiteLink: '',
   template: 'imagecard',
   primaryColor: '#0E0E0C',
   secondaryColor: '#333333',
-  fontFamily: 'Arial, Helvetica, sans-serif',
-  fontSize: '13px',
-  photoUrl: '',
-  photoLinkUrl: '',
-  photoShape: 'circle',
-  showPhoto: false,
-  logoUrl: '',
-  logoLinkUrl: '',
-  showLogo: false,
-  logoWidth: 120,
-  bannerUrl: '',
-  bannerLinkUrl: '',
-  showBanner: false,
-  bannerWidth: 400,
-  customCta: '',
-  customCtaUrl: '',
-  disclaimer: '',
-
-  // Image Card extras
-  brandDisplayName: '',
-  barLogoUrl: '',
-  barLogoLinkUrl: '',
-  brandTagline: 'MAKING IT HAPPEN',
   barColor: '#b6b6b6',
   barTextColor: '#0E0E0C',
-  poweredByLogoUrl: '',
-  poweredByLinkUrl: '',
+  brandTagline: 'MAKING IT HAPPEN',
   poweredByLabel: 'POWERED BY',
-  imageCardWidth: 600,
   cardRadius: 0,
-
-  // Verdiict
-  verdiictUrl: '',
-  verdiictReviewsUrl: '',
 };

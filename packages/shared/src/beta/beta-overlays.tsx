@@ -24,7 +24,7 @@
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowRight, Clock, Sparkles, X } from 'lucide-react';
+import { ArrowRight, Clock, Sparkles, X } from '../components/icons';
 import { useTRPC } from '../lib/trpc';
 import { cn } from '../lib/utils';
 import { Dialog, DialogContent } from '../components/ui/dialog';

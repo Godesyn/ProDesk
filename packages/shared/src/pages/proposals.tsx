@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'wouter';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { FileText, Plus } from 'lucide-react';
+import { FileText, Plus } from '../components/icons';
 import { toast } from 'sonner';
 import { toastError } from '../lib/errors';
 import { useTRPC } from '../lib/trpc';

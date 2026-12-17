@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { Link, useLocation, useRoute } from 'wouter';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, ChevronLeft, ChevronRight } from 'lucide-react';
+import { ArrowLeft, ChevronLeft, ChevronRight } from '../../../components/icons';
 import type { RouterOutputs } from '@server/trpc/router';
 import { useTRPC } from '../../../lib/trpc';
 import { cn } from '../../../lib/utils';

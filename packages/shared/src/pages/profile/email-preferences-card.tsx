@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Mail } from 'lucide-react';
+import { Mail } from '../../components/icons';
 import { toast } from 'sonner';
 import { useTRPC } from '../../lib/trpc';
 import {

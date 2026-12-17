@@ -7,7 +7,7 @@
 import { and, arrayContains, eq, gt, inArray, isNull, or } from 'drizzle-orm';
 import { db as defaultDb } from '../../db/index.js';
 import { brands, featureSubscriptionProducts, featureSubscriptions, users } from '../../db/schema.js';
-import type { FeatureKey } from './feature-keys.js';
+import { FEATURE_KEYS, type FeatureKey } from './feature-keys.js';
 
 type Db = typeof defaultDb;
 
@@ -41,6 +41,14 @@ export async function isBetaUser(db: Db, userId: string): Promise<boolean> {
 }
 
 /**
+ * Features every brand has, whatever its owner pays for. The ProDesk design
+ * includes the Strategist with every app (SigKitt's price lists "AI Strategist"
+ * as part of a seat), so until the client sets AI prices and limits, the Growth
+ * Strategy plan no longer locks the AI. Take the key out to lock it again.
+ */
+export const INCLUDED_FEATURES: readonly FeatureKey[] = [FEATURE_KEYS.AI_GROWTH_STRATEGY];
+
+/**
  * Does this USER (a brand owner) currently hold an active subscription unlocking
  * `featureKey`? Active = status active/trialing AND not lapsed (either not set to
  * cancel at period end, or the current period hasn't ended yet).
@@ -50,6 +58,7 @@ export async function userHasFeature(
   userId: string,
   featureKey: FeatureKey,
 ): Promise<boolean> {
+  if (INCLUDED_FEATURES.includes(featureKey)) return true;
   // Beta users are entitled to every feature for free — short-circuit before the
   // subscription lookup so new feature keys unlock for them automatically.
   if (await isBetaUser(db, userId)) return true;

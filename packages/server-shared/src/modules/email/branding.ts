@@ -1,9 +1,8 @@
 import { env, isProd } from '../../lib/env.js';
-import type { agencies, brands } from '../../db/schema.js';
+import type { agencies } from '../../db/schema.js';
 import type { AgencyDetails } from './common-template.js';
 
 type AgencyRow = typeof agencies.$inferSelect;
-type BrandRow = typeof brands.$inferSelect;
 
 /** Default Prodesk logo used when an org has no logo (matches production). */
 export const DEFAULT_PRODESK_LOGO =
@@ -36,25 +35,6 @@ export function agencyBranding(
   };
 }
 
-/**
- * Map a brand row to `AgencyDetails`. Brands carry a `colors[]` brand-guideline
- * array — the first hex is used as the email accent when present.
- */
-export function brandBranding(
-  brand: Partial<BrandRow> | null | undefined,
-): AgencyDetails {
-  return {
-    name: brand?.businessName ?? 'Prodesk',
-    logoUrl: brand?.logoUrl ?? DEFAULT_PRODESK_LOGO,
-    businessEmail: brand?.email ?? null,
-    address: brand?.address ?? null,
-    phone: brand?.phone ?? null,
-    website: brand?.website ?? null,
-    themeAccent: brand?.colors?.[0] ?? null,
-    social: null,
-  };
-}
-
 /** Generic Prodesk-branded details (auth emails, no org context). */
 export const PRODESK_BRANDING: AgencyDetails = { name: 'Prodesk' };
 
@@ -84,14 +64,32 @@ function allowedEmailApexes(): string[] {
   return ['prodesk.com', ...extra];
 }
 
+/** Hosts our own frontends are configured to run on, e.g. Addey's own domain. */
+function ownFrontendHosts(): string[] {
+  return [
+    env.VITE_APP_PRODESK_ORIGIN,
+    env.VITE_DASHBOARD_PRODESK_ORIGIN,
+    env.VITE_LINKS_PRODESK_ORIGIN,
+    env.VITE_REVIEWS_PRODESK_ORIGIN,
+    env.VITE_PAYMENTS_PRODESK_ORIGIN,
+    env.VITE_SIGNATURES_PRODESK_ORIGIN,
+    env.VITE_JOBS_PRODESK_ORIGIN,
+    env.VITE_WEBSITES_PRODESK_ORIGIN,
+    env.VITE_DESIGN_PRODESK_ORIGIN,
+    env.VITE_LOGO_PRODESK_ORIGIN,
+    env.VITE_CHAT_PRODESK_ORIGIN,
+  ].map((h) => h.trim().toLowerCase());
+}
+
 /** In hosted envs, only embed allow-listed origins in outbound emails — the
  *  `x-client-origin` header is client-controlled, so it must be allow-listed. */
 function isAllowedEmailOrigin(origin: string): boolean {
   try {
-    const { hostname } = new URL(origin);
-    const host = hostname.toLowerCase();
-    return allowedEmailApexes().some(
-      (apex) => host === apex || host.endsWith(`.${apex}`),
+    const url = new URL(origin);
+    const host = url.hostname.toLowerCase();
+    return (
+      ownFrontendHosts().includes(url.host.toLowerCase()) ||
+      allowedEmailApexes().some((apex) => host === apex || host.endsWith(`.${apex}`))
     );
   } catch {
     return false;
@@ -103,9 +101,11 @@ function isAllowedEmailOrigin(origin: string): boolean {
  * came from (`ctx.clientOrigin`) so an invite sent from the Links app points back
  * to the Links app — not always the main app.
  *
- * - production / staging: the origin must be a `*.prodesk.com` host to be used
- *   (allow-list, since the origin header is client-controlled); otherwise we fall
- *   back to {@link appBaseUrl}.
+ * - production / staging: the origin must be one of our configured frontends or a
+ *   `*.prodesk.com` host to be used (allow-list, since the origin header is
+ *   client-controlled); otherwise we fall back to {@link appBaseUrl}. A sign-in or
+ *   password-reset link MUST come through here: it carries a working token, so a
+ *   forged origin would deliver that token to whoever forged it.
  * - development: no allow-list — the originating origin (e.g. localhost:5175) is
  *   trusted as-is, falling back to SERVER_ORIGIN when absent.
  */
@@ -138,4 +138,10 @@ export function chatBaseUrl(origin?: string | null): string {
   const hosted = env.NODE_ENV === 'production' || env.NODE_ENV === 'staging';
   if (hosted) return `https://${env.VITE_CHAT_PRODESK_ORIGIN}`;
   return env.CHAT_ORIGIN || origin || env.SERVER_ORIGIN;
+}
+
+/** A page of the ProDesk dashboard, for emails sent by a job with no request behind it. */
+export function dashboardUrl(path: string): string {
+  const host = env.VITE_DASHBOARD_PRODESK_ORIGIN;
+  return `${host.startsWith('localhost') ? 'http' : 'https'}://${host}${path}`;
 }

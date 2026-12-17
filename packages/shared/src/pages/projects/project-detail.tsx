@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useRoute } from 'wouter';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Pencil, Upload, MessageSquare, History, Paperclip, MessageCircle, Wallet, X, Lock, FileText } from 'lucide-react';
+import { ArrowLeft, Pencil, Upload, MessageSquare, History, Paperclip, MessageCircle, Wallet, X, Lock, FileText } from '../../components/icons';
 import { toast } from 'sonner';
 import { toastError } from '../../lib/errors';
 import { useTRPC } from '../../lib/trpc';

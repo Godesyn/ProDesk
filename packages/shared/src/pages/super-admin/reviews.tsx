@@ -23,7 +23,7 @@ import {
   Trash2,
   Users,
   Loader2,
-} from 'lucide-react';
+} from '../../components/icons';
 import { toast } from 'sonner';
 import { toastError } from '../../lib/errors';
 import { useTRPC } from '../../lib/trpc';

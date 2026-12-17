@@ -63,6 +63,8 @@ const CARD_LABELS: Record<string, string> = {
   update_signature_member: 'Edit signature member',
   update_signature_settings: 'Update signature settings',
   create_signature_campaign: 'Create signature campaign',
+  apply_signature_design: 'Apply signature design',
+  send_signature_steps: 'Email install steps',
   create_support_ticket: 'Create support ticket',
   create_brand: 'Create new brand',
   ask_user: 'Question form',

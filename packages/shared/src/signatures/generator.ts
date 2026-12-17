@@ -7,6 +7,8 @@
  * - Redirector-based click tracking (TrackingContext)
  */
 
+import { finish, iconInk, signatureWidth } from './finish';
+import { escapeHtml, safeSignature } from './safe';
 import type { SignatureData } from './types';
 
 /**
@@ -41,6 +43,8 @@ export function wrapTrackingUrl(
   if (!ctx) return destination;
   // tel: and mailto: links can't go through an HTTP redirect
   if (/^(tel|mailto):/i.test(destination)) return destination;
+  // Someone's banner has an address of its own, which already counts its clicks.
+  if (destination.startsWith(`${ctx.redirectorBase}/b/`)) return destination;
 
   const params = new URLSearchParams();
   params.set('url', destination);
@@ -68,7 +72,7 @@ function ensureAbsoluteUrl(url: string): string {
 function addressLink(address: string, style: string, tracking?: TrackingContext): string {
   const encoded = encodeURIComponent(address);
   const href = wrapTrackingUrl(`https://maps.google.com/?q=${encoded}`, 'website_click', tracking, 'address');
-  return `<a href="${href}" style="${style};text-decoration:none;">${address}</a>`;
+  return `<a href="${href}" style="${style};text-decoration:none;">${escapeHtml(address)}</a>`;
 }
 
 /**
@@ -118,7 +122,7 @@ const SVG_SOURCES: Record<string, string> = {
  * Generate a base64 SVG data URI with the fill colour replaced.
  * Works in all modern browsers and the sandboxed iframe preview.
  */
-function coloredSvgDataUri(key: string, color: string): string {
+export function coloredSvgDataUri(key: string, color: string): string {
   const src = SVG_SOURCES[key];
   if (!src) return '';
   const normColor = color.startsWith('#') ? color : '#' + color;
@@ -200,10 +204,13 @@ function socialIconsHtml(data: SignatureData, iconSize = 20, iconUrlMap?: IconUr
 
   const icons = socials.map(s => {
     const iconUri = forExport
-      ? resolveIconUrlForExport(s.key, data.primaryColor, iconUrlMap ?? {})
-      : resolveIconUrl(s.key, data.primaryColor, iconUrlMap);
-    if (!iconUri) return ''; // skip icons with no PNG in export mode
+      ? resolveIconUrlForExport(s.key, iconInk(data), iconUrlMap ?? {})
+      : resolveIconUrl(s.key, iconInk(data), iconUrlMap);
     const href = wrapTrackingUrl(ensureAbsoluteUrl(s.url), 'social_click', tracking, s.key);
+    // No picture of the icon (email apps drop drawn ones): its name, so the link isn't lost.
+    if (!iconUri) {
+      return `<a href="${href}" style="display:inline-block;margin-right:10px;font-size:12px;line-height:${iconSize}px;color:${iconInk(data)};text-decoration:none;">${s.label}</a>`;
+    }
     return `<a href="${href}" title="${s.label}" style="display:inline-block;margin-right:6px;text-decoration:none;"><img src="${iconUri}" width="${iconSize}" height="${iconSize}" alt="${s.label}" style="display:block;width:${iconSize}px;height:${iconSize}px;" /></a>`;
   }).join('');
 
@@ -243,7 +250,7 @@ function bannerHtml(data: SignatureData, tracking?: TrackingContext, fullWidth =
   if (!data.showBanner || !data.bannerUrl) return '';
   // fullWidth: banner fills its container so it matches the signature width
   // (used by templates whose layout width differs from the fixed bannerWidth).
-  const w = data.bannerWidth || 400;
+  const w = Math.min(data.bannerWidth || 400, signatureWidth(data));
   const img = fullWidth
     ? `<img src="${data.bannerUrl}" width="100%" alt="Banner" style="width:100%;max-width:100%;height:auto;display:block;border:0;" />`
     : `<img src="${data.bannerUrl}" width="${w}" alt="Banner" style="width:${w}px;max-width:100%;height:auto;display:block;border:0;" />`;
@@ -254,7 +261,27 @@ function bannerHtml(data: SignatureData, tracking?: TrackingContext, fullWidth =
   return `<div style="margin-top:12px;">${img}</div>`;
 }
 
+/** Links to the brand's other apps, with the names clicks are reported under (modules/signatures/link-names.ts). */
+const QUICK_LINKS = [
+  { field: 'bookingUrl', text: 'Book online', label: 'booking' },
+  { field: 'reviewUrl', text: 'Review us on Google', label: 'review' },
+  { field: 'calendarUrl', text: 'Book a meeting', label: 'calendar' },
+] as const;
+
+function quickLinksHtml(data: SignatureData, tracking?: TrackingContext): string {
+  const links = QUICK_LINKS.filter(({ field }) => data[field]).map(({ field, text, label }) => {
+    const href = wrapTrackingUrl(ensureAbsoluteUrl(data[field]), 'cta_click', tracking, label);
+    return `<a href="${href}" style="color:{{accent}};text-decoration:none;font-weight:600;white-space:nowrap;">${text}</a>`;
+  });
+  if (!links.length) return '';
+  return `<div style="margin-top:10px;font-family:${data.fontFamily};font-size:12px;line-height:1.6;color:{{faint}};">${links.join(' &nbsp;·&nbsp; ')}</div>`;
+}
+
 function ctaHtml(data: SignatureData, tracking?: TrackingContext): string {
+  return quickLinksHtml(data, tracking) + buttonHtml(data, tracking);
+}
+
+function buttonHtml(data: SignatureData, tracking?: TrackingContext): string {
   if (!data.customCta) return '';
   const url = data.customCtaUrl || '#';
   const font = data.fontFamily || 'Arial, Helvetica, sans-serif';
@@ -262,7 +289,7 @@ function ctaHtml(data: SignatureData, tracking?: TrackingContext): string {
   return `<table cellpadding="0" cellspacing="0" border="0" style="margin-top:10px;border-collapse:collapse;">
   <tr>
     <td bgcolor="${data.primaryColor}" style="padding:6px 14px;border-radius:4px;background-color:${data.primaryColor};text-align:center;">
-      <a href="${href}" style="font-size:11px;font-family:${font};font-weight:600;color:#ffffff;text-decoration:none;display:inline-block;line-height:1.2;">
+      <a href="${href}" style="font-size:11px;font-family:${font};font-weight:600;color:{{onBrand}};text-decoration:none;display:inline-block;line-height:1.2;">
         ${data.customCta}
       </a>
     </td>
@@ -272,7 +299,7 @@ function ctaHtml(data: SignatureData, tracking?: TrackingContext): string {
 
 function disclaimerHtml(data: SignatureData): string {
   if (!data.disclaimer) return '';
-  return `<div style="margin-top:12px;padding-top:8px;border-top:1px solid #e5e7eb;font-size:10px;color:#9ca3af;font-family:${data.fontFamily};line-height:1.4;">${data.disclaimer}</div>`;
+  return `<div style="margin-top:12px;padding-top:8px;border-top:1px solid {{line}};font-size:10px;color:{{faint}};font-family:${data.fontFamily};line-height:1.4;">${data.disclaimer}</div>`;
 }
 
 function verdiictHtml(data: SignatureData, tracking?: TrackingContext): string {
@@ -285,7 +312,7 @@ function verdiictHtml(data: SignatureData, tracking?: TrackingContext): string {
 
   const font = data.fontFamily || 'Arial, Helvetica, sans-serif';
 
-  let html = `<table cellpadding="0" cellspacing="0" border="0" style="margin-top:14px;padding-top:10px;border-top:1px solid #e5e7eb;border-collapse:collapse;">
+  let html = `<table cellpadding="0" cellspacing="0" border="0" style="margin-top:14px;padding-top:10px;border-top:1px solid {{line}};border-collapse:collapse;">
   <tr>
     <td style="vertical-align:top;">`;
 
@@ -293,10 +320,10 @@ function verdiictHtml(data: SignatureData, tracking?: TrackingContext): string {
     const reviewHref = wrapTrackingUrl(ensureAbsoluteUrl(data.verdiictUrl), 'verdiict_review_click', tracking);
     html += `<table cellpadding="0" cellspacing="0" border="0" style="display:inline-block;margin-right:8px;margin-bottom:6px;border-collapse:collapse;">
       <tr>
-        <td style="border:1px solid #e2e8f0;border-radius:6px;background-color:#ffffff;padding:5px 10px;vertical-align:middle;">
+        <td style="border:1px solid {{line}};border-radius:6px;background-color:{{paper}};padding:5px 10px;vertical-align:middle;">
           <a href="${reviewHref}" style="text-decoration:none;display:inline-block;line-height:1;">
             <img src="${vdLogoUri}" width="18" height="18" alt="verdiict" style="display:inline-block;vertical-align:middle;border:0;margin-right:6px;" />
-            <span style="font-size:11px;font-family:${font};font-weight:600;color:#374151;vertical-align:middle;white-space:nowrap;">Get a Review</span>
+            <span style="font-size:11px;font-family:${font};font-weight:600;color:{{text}};vertical-align:middle;white-space:nowrap;">Get a Review</span>
           </a>
         </td>
       </tr>
@@ -307,10 +334,10 @@ function verdiictHtml(data: SignatureData, tracking?: TrackingContext): string {
     const reviewsHref = wrapTrackingUrl(ensureAbsoluteUrl(data.verdiictReviewsUrl), 'verdiict_reviews_click', tracking);
     html += `<table cellpadding="0" cellspacing="0" border="0" style="display:inline-block;margin-bottom:6px;border-collapse:collapse;">
       <tr>
-        <td style="border:1px solid #e2e8f0;border-radius:6px;background-color:#ffffff;padding:5px 10px;vertical-align:middle;">
+        <td style="border:1px solid {{line}};border-radius:6px;background-color:{{paper}};padding:5px 10px;vertical-align:middle;">
           <a href="${reviewsHref}" style="text-decoration:none;display:inline-block;line-height:1;">
             <img src="${vdLogoUri}" width="18" height="18" alt="verdiict" style="display:inline-block;vertical-align:middle;border:0;margin-right:6px;" />
-            <span style="font-size:11px;font-family:${font};font-weight:600;color:#374151;vertical-align:middle;white-space:nowrap;">See reviews</span>
+            <span style="font-size:11px;font-family:${font};font-weight:600;color:{{text}};vertical-align:middle;white-space:nowrap;">See reviews</span>
           </a>
         </td>
       </tr>
@@ -323,6 +350,12 @@ function verdiictHtml(data: SignatureData, tracking?: TrackingContext): string {
   return html;
 }
 
+
+/** What the two card templates show between their card and their small print. */
+function extrasRow(data: SignatureData, tracking?: TrackingContext): string {
+  const extras = ctaHtml(data, tracking) + bannerHtml(data, tracking, true) + verdiictHtml(data, tracking);
+  return extras && `<tr><td colspan="2" style="padding:0 0 12px;">${extras}</td></tr>`;
+}
 
 // ─── Template: Classic ────────────────────────────────────────────────────────
 function generateClassic(data: SignatureData, iconUrlMap?: IconUrlMap, forExport = false, tracking?: TrackingContext): string {
@@ -337,14 +370,14 @@ function generateClassic(data: SignatureData, iconUrlMap?: IconUrlMap, forExport
   const photoCell = photo ? `<td style="padding-right:18px;vertical-align:top;">${photo}</td>` : '';
 
   const contactLines: string[] = [];
-  if (data.email) contactLines.push(`<a href="mailto:${data.email}" style="color:${data.primaryColor};text-decoration:none;font-weight:500;">${data.email}</a>`);
-  if (data.phone) contactLines.push(telLink(data.phone, 'color:#4b5563;text-decoration:none;'));
-  if (data.mobile) contactLines.push(`M: ${telLink(data.mobile, 'color:#4b5563;text-decoration:none;')}`);
-  if (data.website) contactLines.push(`<a href="${wrapTrackingUrl(ensureAbsoluteUrl(data.website), 'website_click', tracking)}" style="color:${data.primaryColor};text-decoration:none;font-weight:500;">${data.website.replace(/^https?:\/\//, '')}</a>`);
-  if (data.address) contactLines.push(addressLink(data.address, 'color:#6b7280;text-decoration:none;', tracking));
+  if (data.email) contactLines.push(`<a href="mailto:${data.email}" style="color:{{link}};text-decoration:none;font-weight:500;">${data.email}</a>`);
+  if (data.phone) contactLines.push(telLink(data.phone, 'color:{{soft}};text-decoration:none;'));
+  if (data.mobile) contactLines.push(`M: ${telLink(data.mobile, 'color:{{soft}};text-decoration:none;')}`);
+  if (data.website) contactLines.push(`<a href="${wrapTrackingUrl(ensureAbsoluteUrl(data.website), 'website_click', tracking)}" style="color:{{link}};text-decoration:none;font-weight:500;">${data.website.replace(/^https?:\/\//, '')}</a>`);
+  if (data.address) contactLines.push(addressLink(data.address, 'color:{{quiet}};text-decoration:none;', tracking));
 
   const nameHtml = data.fullName
-    ? `<div style="font-size:18px;font-weight:700;color:#111827;line-height:1.2;letter-spacing:-0.2px;margin-bottom:2px;">${data.fullName}</div>`
+    ? `<div style="font-size:18px;font-weight:700;color:{{strong}};line-height:1.2;letter-spacing:-0.2px;margin-bottom:2px;">${data.fullName}</div>`
     : '';
 
   const jobTitlePart = data.jobTitle || '';
@@ -353,17 +386,17 @@ function generateClassic(data: SignatureData, iconUrlMap?: IconUrlMap, forExport
 
   const jobDept = [jobTitlePart, deptPart].filter(Boolean).join(' · ');
   const jobHtml = jobDept 
-    ? `<div style="font-size:12px;color:${data.primaryColor};font-weight:600;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:2px;">${jobDept}</div>` 
+    ? `<div style="font-size:12px;color:{{accent}};font-weight:600;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:2px;">${jobDept}</div>` 
     : '';
   const companyHtml = companyPart 
-    ? `<div style="font-size:13px;color:#4b5563;font-weight:500;margin-bottom:8px;">${companyPart}</div>` 
+    ? `<div style="font-size:13px;color:{{soft}};font-weight:500;margin-bottom:8px;">${companyPart}</div>` 
     : '';
 
   const rightCellPaddingAndBorder = photo 
-    ? `border-left:2px solid ${data.primaryColor};padding-left:18px;` 
+    ? `border-left:2px solid {{link}};padding-left:18px;` 
     : '';
 
-  return `<table cellpadding="0" cellspacing="0" border="0" style="font-family:${data.fontFamily || 'Arial, sans-serif'};font-size:${data.fontSize || '14px'};line-height:1.4;max-width:520px;border-collapse:collapse;">
+  return `<table cellpadding="0" cellspacing="0" border="0" style="font-family:${data.fontFamily || 'Arial, sans-serif'};font-size:13px;line-height:1.4;max-width:${signatureWidth(data)}px;border-collapse:collapse;">
   <tr>
     ${photoCell}
     <td style="vertical-align:top;${rightCellPaddingAndBorder}">
@@ -372,7 +405,7 @@ function generateClassic(data: SignatureData, iconUrlMap?: IconUrlMap, forExport
       ${companyHtml}
       ${logo ? `<div style="margin-top:10px;margin-bottom:10px;">${logo}</div>` : ''}
       ${contactLines.length > 0 ? `
-      <div style="margin-top:10px;font-size:12px;line-height:1.6;color:#4b5563;">
+      <div style="margin-top:10px;font-size:12px;line-height:1.6;color:{{soft}};">
         ${contactLines.map(l => `<div style="margin-bottom:2px;">${l}</div>`).join('')}
       </div>
       ` : ''}
@@ -397,15 +430,15 @@ function generateModern(data: SignatureData, iconUrlMap?: IconUrlMap, forExport 
   const verdiict = verdiictHtml(data, tracking);
 
   const contactLines: string[] = [];
-  const labelStyle = `color:${data.primaryColor};font-weight:700;margin-right:6px;font-size:11px;text-transform:uppercase;display:inline-block;width:16px;`;
+  const labelStyle = `color:{{link}};font-weight:700;margin-right:6px;font-size:11px;text-transform:uppercase;display:inline-block;width:16px;`;
   
-  if (data.email) contactLines.push(`<span style="${labelStyle}">e:</span><a href="mailto:${data.email}" style="color:${data.primaryColor};text-decoration:none;font-weight:600;">${data.email}</a>`);
-  if (data.phone) contactLines.push(`<span style="${labelStyle}">p:</span>${telLink(data.phone, 'color:#374151;text-decoration:none;')}`);
-  if (data.mobile) contactLines.push(`<span style="${labelStyle}">m:</span>${telLink(data.mobile, 'color:#374151;text-decoration:none;')}`);
-  if (data.website) contactLines.push(`<span style="${labelStyle}">w:</span><a href="${wrapTrackingUrl(ensureAbsoluteUrl(data.website), 'website_click', tracking)}" style="color:${data.primaryColor};text-decoration:none;font-weight:600;">${data.website.replace(/^https?:\/\//, '')}</a>`);
+  if (data.email) contactLines.push(`<span style="${labelStyle}">e:</span><a href="mailto:${data.email}" style="color:{{link}};text-decoration:none;font-weight:600;">${data.email}</a>`);
+  if (data.phone) contactLines.push(`<span style="${labelStyle}">p:</span>${telLink(data.phone, 'color:{{text}};text-decoration:none;')}`);
+  if (data.mobile) contactLines.push(`<span style="${labelStyle}">m:</span>${telLink(data.mobile, 'color:{{text}};text-decoration:none;')}`);
+  if (data.website) contactLines.push(`<span style="${labelStyle}">w:</span><a href="${wrapTrackingUrl(ensureAbsoluteUrl(data.website), 'website_click', tracking)}" style="color:{{link}};text-decoration:none;font-weight:600;">${data.website.replace(/^https?:\/\//, '')}</a>`);
 
   const nameHtml = data.fullName
-    ? `<div style="font-size:19px;font-weight:800;color:#111827;letter-spacing:-0.3px;line-height:1.2;margin-bottom:2px;">${data.fullName}</div>`
+    ? `<div style="font-size:19px;font-weight:800;color:{{strong}};letter-spacing:-0.3px;line-height:1.2;margin-bottom:2px;">${data.fullName}</div>`
     : '';
 
   const jobTitlePart = data.jobTitle || '';
@@ -414,18 +447,18 @@ function generateModern(data: SignatureData, iconUrlMap?: IconUrlMap, forExport 
 
   const jobDept = [jobTitlePart, deptPart].filter(Boolean).join(' · ');
   const jobHtml = jobDept
-    ? `<div style="font-size:12px;color:${data.primaryColor};font-weight:600;text-transform:uppercase;letter-spacing:0.8px;margin-bottom:2px;">${jobDept}</div>`
+    ? `<div style="font-size:12px;color:{{accent}};font-weight:600;text-transform:uppercase;letter-spacing:0.8px;margin-bottom:2px;">${jobDept}</div>`
     : '';
   const companyHtml = companyPart
-    ? `<div style="font-size:12px;color:#4b5563;font-weight:500;margin-bottom:10px;">${companyPart}</div>`
+    ? `<div style="font-size:12px;color:{{soft}};font-weight:500;margin-bottom:10px;">${companyPart}</div>`
     : '';
 
   const hasLeft = !!(photo || logo);
   const rightCellBorderAndPadding = hasLeft
-    ? `border-left:2px solid ${data.primaryColor};padding-left:18px;`
+    ? `border-left:2px solid {{link}};padding-left:18px;`
     : '';
 
-  return `<table cellpadding="0" cellspacing="0" border="0" style="font-family:${data.fontFamily || 'Arial, sans-serif'};font-size:${data.fontSize || '14px'};line-height:1.4;max-width:520px;border-collapse:collapse;">
+  return `<table cellpadding="0" cellspacing="0" border="0" style="font-family:${data.fontFamily || 'Arial, sans-serif'};font-size:13px;line-height:1.4;max-width:${signatureWidth(data)}px;border-collapse:collapse;">
   <tr>
     ${hasLeft ? `<td style="vertical-align:top;padding-right:18px;">${photo || ''}${logo ? `<div style="margin-top:${photo ? '12px' : '0'};">${logo}</div>` : ''}</td>` : ''}
     <td style="vertical-align:top;${rightCellBorderAndPadding}">
@@ -433,11 +466,11 @@ function generateModern(data: SignatureData, iconUrlMap?: IconUrlMap, forExport 
       ${jobHtml}
       ${companyHtml}
       ${contactLines.length > 0 ? `
-      <div style="font-size:12px;line-height:1.7;color:#374151;">
+      <div style="font-size:12px;line-height:1.7;color:{{text}};">
         ${contactLines.map(l => `<div style="margin-bottom:3px;">${l}</div>`).join('')}
       </div>
       ` : ''}
-      ${data.address ? `<div style="font-size:11px;margin-top:6px;color:#6b7280;">${addressLink(data.address, 'color:#6b7280;text-decoration:none;', tracking)}</div>` : ''}
+      ${data.address ? `<div style="font-size:11px;margin-top:6px;color:{{quiet}};">${addressLink(data.address, 'color:{{quiet}};text-decoration:none;', tracking)}</div>` : ''}
       ${socials ? `<div style="margin-top:10px;">${socials}</div>` : ''}
       ${cta}
       ${banner}
@@ -458,16 +491,16 @@ function generateMinimal(data: SignatureData, iconUrlMap?: IconUrlMap, forExport
   const logo = logoHtml(data, tracking);
 
   const contactParts: string[] = [];
-  if (data.email) contactParts.push(`<a href="mailto:${data.email}" style="color:${data.primaryColor};text-decoration:none;font-weight:500;">${data.email}</a>`);
-  if (data.phone) contactParts.push(telLink(data.phone, 'color:#4b5563;text-decoration:none;'));
-  if (data.mobile) contactParts.push(telLink(data.mobile, 'color:#4b5563;text-decoration:none;'));
-  if (data.website) contactParts.push(`<a href="${wrapTrackingUrl(ensureAbsoluteUrl(data.website), 'website_click', tracking)}" style="color:${data.primaryColor};text-decoration:none;font-weight:500;">${data.website.replace(/^https?:\/\//, '')}</a>`);
+  if (data.email) contactParts.push(`<a href="mailto:${data.email}" style="color:{{link}};text-decoration:none;font-weight:500;">${data.email}</a>`);
+  if (data.phone) contactParts.push(telLink(data.phone, 'color:{{soft}};text-decoration:none;'));
+  if (data.mobile) contactParts.push(telLink(data.mobile, 'color:{{soft}};text-decoration:none;'));
+  if (data.website) contactParts.push(`<a href="${wrapTrackingUrl(ensureAbsoluteUrl(data.website), 'website_click', tracking)}" style="color:{{link}};text-decoration:none;font-weight:500;">${data.website.replace(/^https?:\/\//, '')}</a>`);
 
   const photo = photoHtml(data, 56, tracking);
-  const separator = `&nbsp;<span style="color:${data.primaryColor};font-weight:700;">·</span>&nbsp;`;
+  const separator = `&nbsp;<span style="color:{{link}};font-weight:700;">·</span>&nbsp;`;
 
   const nameHtml = data.fullName
-    ? `<div style="font-size:16px;font-weight:700;color:#111827;line-height:1.2;">${data.fullName}</div>`
+    ? `<div style="font-size:16px;font-weight:700;color:{{strong}};line-height:1.2;">${data.fullName}</div>`
     : '';
 
   const jobTitlePart = data.jobTitle || '';
@@ -477,20 +510,20 @@ function generateMinimal(data: SignatureData, iconUrlMap?: IconUrlMap, forExport
   const jobDept = [jobTitlePart, deptPart].filter(Boolean).join(' - ');
   const metaString = [jobDept, companyPart].filter(Boolean).join(' at ');
   const metaHtml = metaString
-    ? `<div style="font-size:12px;color:#4b5563;margin-top:2px;margin-bottom:6px;font-weight:500;">${metaString}</div>`
+    ? `<div style="font-size:12px;color:{{role}};margin-top:2px;margin-bottom:6px;font-weight:500;">${metaString}</div>`
     : '';
 
   const hasContactInfo = contactParts.length > 0 || !!data.address;
   const contactHtml = hasContactInfo
-    ? `<div style="border-top:1px solid ${data.primaryColor};padding-top:8px;margin-top:6px;">
-        ${contactParts.length > 0 ? `<div style="font-size:11px;color:#6b7280;line-height:1.5;">${contactParts.join(separator)}</div>` : ''}
-        ${data.address ? `<div style="font-size:11px;margin-top:4px;color:#9ca3af;">${addressLink(data.address, 'color:#9ca3af;text-decoration:none;', tracking)}</div>` : ''}
+    ? `<div style="border-top:1px solid {{link}};padding-top:8px;margin-top:6px;">
+        ${contactParts.length > 0 ? `<div style="font-size:11px;color:{{quiet}};line-height:1.5;">${contactParts.join(separator)}</div>` : ''}
+        ${data.address ? `<div style="font-size:11px;margin-top:4px;color:{{faint}};">${addressLink(data.address, 'color:{{faint}};text-decoration:none;', tracking)}</div>` : ''}
       </div>`
     : '';
 
-  return `<table cellpadding="0" cellspacing="0" border="0" style="font-family:${data.fontFamily || 'Arial, sans-serif'};font-size:${data.fontSize || '13px'};line-height:1.4;max-width:480px;border-collapse:collapse;">
+  return `<table cellpadding="0" cellspacing="0" border="0" style="font-family:${data.fontFamily || 'Arial, sans-serif'};font-size:13px;line-height:1.4;max-width:${signatureWidth(data)}px;border-collapse:collapse;">
   <tr>
-    ${photo ? `<td style="padding-right:14px;vertical-align:middle;">${photo}</td>` : ''}
+    ${photo ? `<td style="padding-right:14px;vertical-align:top;">${photo}</td>` : ''}
     <td style="vertical-align:top;">
       ${nameHtml}
       ${metaHtml}
@@ -513,6 +546,7 @@ function generateBold(data: SignatureData, iconUrlMap?: IconUrlMap, forExport = 
   const cta = ctaHtml(data, tracking);
   const banner = bannerHtml(data, tracking);
   const disclaimer = disclaimerHtml(data);
+  const verdiict = verdiictHtml(data, tracking);
 
   const contactLines: string[] = [];
   if (data.email) contactLines.push(`<a href="mailto:${data.email}" style="color:#ffffff;text-decoration:none;font-weight:500;">${data.email}</a>`);
@@ -574,7 +608,7 @@ function generateBold(data: SignatureData, iconUrlMap?: IconUrlMap, forExport = 
     ? `<div style="font-size:12px;color:rgba(255,255,255,0.7);font-weight:500;margin-bottom:12px;">${companyPart}</div>`
     : '';
 
-  return `<table cellpadding="0" cellspacing="0" border="0" style="font-family:${data.fontFamily || 'Arial, sans-serif'};font-size:${data.fontSize || '13px'};max-width:520px;border-radius:${radius}px;border:1px solid #e5e7eb;border-collapse:separate;overflow:hidden;table-layout:fixed;">
+  return `<table cellpadding="0" cellspacing="0" border="0" style="font-family:${data.fontFamily || 'Arial, sans-serif'};font-size:13px;max-width:${signatureWidth(data)}px;border-radius:${radius}px;border:1px solid {{line}};border-collapse:separate;overflow:hidden;table-layout:fixed;">
   <tr>
     <td style="background-color:${data.primaryColor};padding:24px 28px;vertical-align:top;border-radius:${radius}px ${showRight ? '0 0' : `0 0 ${radius}px`};">
       ${photo ? `<div style="margin-bottom:12px;">${photo}</div>` : ''}
@@ -589,12 +623,12 @@ function generateBold(data: SignatureData, iconUrlMap?: IconUrlMap, forExport = 
       ${data.address ? `<div style="font-size:11px;margin-top:6px;color:rgba(255,255,255,0.65);">${addressLink(data.address, 'color:rgba(255,255,255,0.65);text-decoration:none;', tracking)}</div>` : ''}
       ${whiteSocials}
     </td>
-    ${showRight ? `<td width="160" style="width:160px;background-color:#ffffff;padding:24px;vertical-align:top;border-left:1px solid #e5e7eb;border-radius:0 ${radius}px ${radius}px 0;">
+    ${showRight ? `<td width="160" style="width:160px;background-color:{{paper}};padding:24px;vertical-align:top;border-left:1px solid {{line}};border-radius:0 ${radius}px ${radius}px 0;">
       ${logo ? `<div style="margin-bottom:14px;">${logo}</div>` : ''}
       ${cta}
     </td>` : ''}
   </tr>
-  ${banner || disclaimer ? `<tr><td colspan="${showRight ? 2 : 1}" style="padding:16px 24px 8px;background-color:#ffffff;border-top:1px solid #e5e7eb;border-radius:0 0 ${radius}px ${radius}px;">${banner}${disclaimer}</td></tr>` : ''}
+  ${banner || disclaimer || verdiict ? `<tr><td colspan="${showRight ? 2 : 1}" style="padding:16px 24px 8px;background-color:{{paper}};border-top:1px solid {{line}};border-radius:0 0 ${radius}px ${radius}px;">${banner}${disclaimer}${verdiict}</td></tr>` : ''}
 </table>`;
 }
 
@@ -609,13 +643,13 @@ function generateCorporate(data: SignatureData, iconUrlMap?: IconUrlMap, forExpo
   const verdiict = verdiictHtml(data, tracking);
 
   const contactLines: string[] = [];
-  if (data.email) contactLines.push(`<tr><td style="color:#9ca3af;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;padding-right:12px;padding-bottom:5px;vertical-align:middle;">Email</td><td style="font-size:12px;padding-bottom:5px;vertical-align:middle;"><a href="mailto:${data.email}" style="color:${data.primaryColor};text-decoration:none;font-weight:500;">${data.email}</a></td></tr>`);
-  if (data.phone) contactLines.push(`<tr><td style="color:#9ca3af;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;padding-right:12px;padding-bottom:5px;vertical-align:middle;">Phone</td><td style="font-size:12px;color:#374151;padding-bottom:5px;vertical-align:middle;">${telLink(data.phone, 'color:#374151;text-decoration:none;')}</td></tr>`);
-  if (data.mobile) contactLines.push(`<tr><td style="color:#9ca3af;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;padding-right:12px;padding-bottom:5px;vertical-align:middle;">Mobile</td><td style="font-size:12px;color:#374151;padding-bottom:5px;vertical-align:middle;">${telLink(data.mobile, 'color:#374151;text-decoration:none;')}</td></tr>`);
-  if (data.website) contactLines.push(`<tr><td style="color:#9ca3af;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;padding-right:12px;padding-bottom:5px;vertical-align:middle;">Web</td><td style="font-size:12px;padding-bottom:5px;vertical-align:middle;"><a href="${wrapTrackingUrl(ensureAbsoluteUrl(data.website), 'website_click', tracking)}" style="color:${data.primaryColor};text-decoration:none;font-weight:500;">${data.website.replace(/^https?:\/\//, '')}</a></td></tr>`);
+  if (data.email) contactLines.push(`<tr><td style="color:{{faint}};font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;padding-right:12px;padding-bottom:5px;vertical-align:middle;">Email</td><td style="font-size:12px;padding-bottom:5px;vertical-align:middle;"><a href="mailto:${data.email}" style="color:{{link}};text-decoration:none;font-weight:500;">${data.email}</a></td></tr>`);
+  if (data.phone) contactLines.push(`<tr><td style="color:{{faint}};font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;padding-right:12px;padding-bottom:5px;vertical-align:middle;">Phone</td><td style="font-size:12px;color:{{text}};padding-bottom:5px;vertical-align:middle;">${telLink(data.phone, 'color:{{text}};text-decoration:none;')}</td></tr>`);
+  if (data.mobile) contactLines.push(`<tr><td style="color:{{faint}};font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;padding-right:12px;padding-bottom:5px;vertical-align:middle;">Mobile</td><td style="font-size:12px;color:{{text}};padding-bottom:5px;vertical-align:middle;">${telLink(data.mobile, 'color:{{text}};text-decoration:none;')}</td></tr>`);
+  if (data.website) contactLines.push(`<tr><td style="color:{{faint}};font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;padding-right:12px;padding-bottom:5px;vertical-align:middle;">Web</td><td style="font-size:12px;padding-bottom:5px;vertical-align:middle;"><a href="${wrapTrackingUrl(ensureAbsoluteUrl(data.website), 'website_click', tracking)}" style="color:{{link}};text-decoration:none;font-weight:500;">${data.website.replace(/^https?:\/\//, '')}</a></td></tr>`);
 
   const nameHtml = data.fullName
-    ? `<div style="font-size:18px;font-weight:700;color:#111827;line-height:1.2;letter-spacing:-0.2px;margin-bottom:2px;">${data.fullName}</div>`
+    ? `<div style="font-size:18px;font-weight:700;color:{{strong}};line-height:1.2;letter-spacing:-0.2px;margin-bottom:2px;">${data.fullName}</div>`
     : '';
 
   const jobTitlePart = data.jobTitle || '';
@@ -624,18 +658,18 @@ function generateCorporate(data: SignatureData, iconUrlMap?: IconUrlMap, forExpo
 
   const jobDept = [jobTitlePart, deptPart].filter(Boolean).join(' - ');
   const jobHtml = jobDept
-    ? `<div style="font-size:12px;color:${data.primaryColor};font-weight:600;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:2px;">${jobDept}</div>`
+    ? `<div style="font-size:12px;color:{{accent}};font-weight:600;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:2px;">${jobDept}</div>`
     : '';
   const companyHtml = companyPart
-    ? `<div style="font-size:12px;color:#4b5563;font-weight:500;margin-bottom:12px;">${companyPart}</div>`
+    ? `<div style="font-size:12px;color:{{soft}};font-weight:500;margin-bottom:12px;">${companyPart}</div>`
     : '';
 
   const hasLeft = !!(photo || logo);
 
-  return `<table cellpadding="0" cellspacing="0" border="0" style="font-family:${data.fontFamily || 'Arial, sans-serif'};font-size:${data.fontSize || '13px'};max-width:560px;border-top:3px solid ${data.primaryColor};border-collapse:collapse;">
+  return `<table cellpadding="0" cellspacing="0" border="0" style="font-family:${data.fontFamily || 'Arial, sans-serif'};font-size:13px;max-width:${signatureWidth(data)}px;border-top:3px solid {{link}};border-collapse:collapse;">
   <tr>
     ${hasLeft ? `
-    <td style="padding:18px 20px 18px 0;vertical-align:top;border-right:1px solid #e5e7eb;">
+    <td style="padding:18px 20px 18px 0;vertical-align:top;border-right:1px solid {{line}};">
       ${photo ? `<div style="margin-bottom:12px;">${photo}</div>` : ''}
       ${logo ? `<div>${logo}</div>` : ''}
     </td>
@@ -649,7 +683,7 @@ function generateCorporate(data: SignatureData, iconUrlMap?: IconUrlMap, forExpo
         ${contactLines.join('')}
       </table>
       ` : ''}
-      ${data.address ? `<div style="font-size:11px;margin-top:6px;color:#6b7280;">${addressLink(data.address, 'color:#6b7280;text-decoration:none;', tracking)}</div>` : ''}
+      ${data.address ? `<div style="font-size:11px;margin-top:6px;color:{{quiet}};">${addressLink(data.address, 'color:{{quiet}};text-decoration:none;', tracking)}</div>` : ''}
       ${socials ? `<div style="margin-top:10px;">${socials}</div>` : ''}
       ${cta}
       ${banner}
@@ -666,6 +700,7 @@ function generateCorporate(data: SignatureData, iconUrlMap?: IconUrlMap, forExpo
 //   Row 2 (colour bar): full width — brand name left, social icons right, tagline+website bottom
 //   Row 3 (white footer): disclaimer left, powered-by logo right
 // The photo sits in row 1 right cell, bottom-aligned, so its feet touch the top of the bar.
+// With `photoOverlap` the photo takes both rows instead, so it stands in front of the bar.
 // Email-safe: uses only tables + inline styles, no CSS positioning.
 function generateImageCard(data: SignatureData, iconUrlMap?: IconUrlMap, forExport = false, tracking?: TrackingContext): string {
   const W = data.imageCardWidth || 600;
@@ -676,7 +711,17 @@ function generateImageCard(data: SignatureData, iconUrlMap?: IconUrlMap, forExpo
   const photoW = Math.round(W * 0.35); // photo column ~35% of total width
   const leftW = W - photoW;
   const barH = Math.round(W * 0.22);   // colour bar height
-  const photoH = Math.round(W * 0.42); // photo height — taller than bar so it dominates
+  const photoUrl = data.showPhoto ? data.photoUrl : '';
+  const overlap = !!data.photoOverlap && !!photoUrl;
+  const photoH = Math.round(W * 0.42) + (overlap ? barH : 0); // taller than the bar so it dominates
+  const barW = overlap ? leftW : W;
+  const radius = data.cardRadius || 0;
+  // Square where the photo meets the bar, rounded everywhere else.
+  const photoRadius = overlap ? `${radius}px ${radius}px ${radius}px 0` : `${radius}px ${radius}px 0 0`;
+  const barRadius = overlap ? `${radius}px 0 0 ${radius}px` : `${radius}px 0 ${radius}px ${radius}px`;
+  // What each half of the bar has room for.
+  const barLeftW = overlap ? Math.round(leftW * 0.55) : leftW;
+  const barRightW = barW - barLeftW;
 
   // Social icons coloured to barText
   const socialList: Array<{ key: keyof typeof SVG_SOURCES; url: string; label: string }> = [
@@ -722,10 +767,10 @@ function generateImageCard(data: SignatureData, iconUrlMap?: IconUrlMap, forExpo
 
   // Contact lines
   const contactItems: string[] = [];
-  if (data.mobile) contactItems.push(`<div style="font-size:13px;color:#374151;margin-bottom:4px;">${telLink(data.mobile, 'color:#374151;text-decoration:none;')}</div>`);
-  if (data.phone) contactItems.push(`<div style="font-size:13px;color:#374151;margin-bottom:4px;">${telLink(data.phone, 'color:#374151;text-decoration:none;')}</div>`);
-  if (data.email) contactItems.push(`<div style="font-size:13px;color:#374151;margin-bottom:4px;"><a href="mailto:${data.email}" style="color:#374151;text-decoration:none;">${data.email}</a></div>`);
-  if (data.address) contactItems.push(`<div style="font-size:12px;color:#6b7280;margin-top:8px;line-height:1.4;">${addressLink(data.address, 'color:#6b7280;text-decoration:none;', tracking)}</div>`);
+  if (data.mobile) contactItems.push(`<div style="font-size:13px;color:{{text}};margin-bottom:4px;">${telLink(data.mobile, 'color:{{text}};text-decoration:none;')}</div>`);
+  if (data.phone) contactItems.push(`<div style="font-size:13px;color:{{text}};margin-bottom:4px;">${telLink(data.phone, 'color:{{text}};text-decoration:none;')}</div>`);
+  if (data.email) contactItems.push(`<div style="font-size:13px;color:{{text}};margin-bottom:4px;"><a href="mailto:${data.email}" style="color:{{text}};text-decoration:none;">${data.email}</a></div>`);
+  if (data.address) contactItems.push(`<div style="font-size:12px;color:{{quiet}};margin-top:8px;line-height:1.4;">${addressLink(data.address, 'color:{{quiet}};text-decoration:none;', tracking)}</div>`);
 
   // Photo cell content
   const initials = data.fullName
@@ -737,10 +782,10 @@ function generateImageCard(data: SignatureData, iconUrlMap?: IconUrlMap, forExpo
   // photo column — blowing out the whole card. Give Outlook a VML <v:rect> whose
   // type="frame" fill cover-crops the photo into an exact photoW×photoH box; every
   // other client keeps the CSS overflow crop. MSO conditional comments gate each side.
-  const photoCellImg = data.photoUrl
-    ? `<!--[if mso]><v:rect xmlns:v="urn:schemas-microsoft-com:vml" fill="true" stroke="false" style="width:${photoW}px;height:${photoH}px;"><v:fill type="frame" src="${data.photoUrl}" aspect="atleast" /></v:rect><![endif]--><!--[if !mso]><!--><div style="width:100%;max-width:${photoW}px;height:${photoH}px;overflow:hidden;line-height:0;font-size:0;"><img src="${data.photoUrl}" width="${photoW}" height="${photoH}" alt="${data.fullName}" style="display:block;width:100%;max-width:${photoW}px;height:${photoH}px;object-fit:cover;object-position:center top;border:0;" /></div><!--<![endif]-->`
-    : `<table cellpadding="0" cellspacing="0" border="0" width="${photoW}" style="width:${photoW}px;height:${photoH}px;background:${barColor};"><tr><td style="text-align:center;vertical-align:middle;font-family:${font};font-size:${initialsSize}px;font-weight:700;color:${barText};line-height:1;">${initials}</td></tr></table>`;
-  const photoCell = (data.photoUrl && data.photoLinkUrl)
+  const photoCellImg = photoUrl
+    ? `<!--[if mso]><v:rect xmlns:v="urn:schemas-microsoft-com:vml" fill="true" stroke="false" style="width:${photoW}px;height:${photoH}px;"><v:fill type="frame" src="${photoUrl}" aspect="atleast" /></v:rect><![endif]--><!--[if !mso]><!--><div style="width:100%;max-width:${photoW}px;height:${photoH}px;overflow:hidden;border-radius:${photoRadius};line-height:0;font-size:0;"><img src="${photoUrl}" width="${photoW}" height="${photoH}" alt="${data.fullName}" style="display:block;width:100%;max-width:${photoW}px;height:${photoH}px;object-fit:cover;object-position:center top;border:0;" /></div><!--<![endif]-->`
+    : `<table cellpadding="0" cellspacing="0" border="0" width="${photoW}" style="width:${photoW}px;height:${photoH}px;background:${barColor};border-radius:${photoRadius};"><tr><td style="text-align:center;vertical-align:middle;font-family:${font};font-size:${initialsSize}px;font-weight:700;color:${barText};line-height:1;">${initials}</td></tr></table>`;
+  const photoCell = (photoUrl && data.photoLinkUrl)
     ? `<a href="${wrapTrackingUrl(ensureAbsoluteUrl(data.photoLinkUrl), 'website_click', tracking, 'photo')}" style="display:block;text-decoration:none;">${photoCellImg}</a>`
     : photoCellImg;
 
@@ -748,7 +793,7 @@ function generateImageCard(data: SignatureData, iconUrlMap?: IconUrlMap, forExpo
   const barLogoH = Math.round(barH * 0.5);
   // Both dims auto + capped so the bar logo scales to fit without ever being
   // stretched (Chromium-engine clients sanitize object-fit → aspect distortion).
-  const barLogoStyle = `width:auto;height:auto;max-height:${barLogoH}px;max-width:${Math.round(leftW * 0.75)}px;display:block;border:0;`;
+  const barLogoStyle = `width:auto;height:auto;max-height:${barLogoH}px;max-width:${Math.round(barLeftW * 0.75)}px;display:block;border:0;`;
   const barLogoImg = data.barLogoUrl
     ? `<img src="${data.barLogoUrl}" height="${barLogoH}" alt="${data.company || 'Brand'}" style="${barLogoStyle}" />`
     : (data.showLogo && data.logoUrl
@@ -762,13 +807,13 @@ function generateImageCard(data: SignatureData, iconUrlMap?: IconUrlMap, forExpo
   const hasFooter = data.disclaimer || data.poweredByLogoUrl || data.poweredByLabel;
   const footerRow = hasFooter ? `
   <tr>
-    <td colspan="2" style="width:${W}px;background-color:#ffffff;border-top:1px solid #e5e7eb;padding:12px 20px;">
+    <td colspan="2" style="width:${W}px;background-color:{{paper}};border-top:1px solid {{line}};padding:12px 20px;">
       <table cellpadding="0" cellspacing="0" border="0" width="100%">
         <tr>
-          <td style="font-family:${font};font-size:10px;color:#9ca3af;line-height:1.4;vertical-align:middle;padding-right:16px;">${data.disclaimer || ''}</td>
+          <td style="font-family:${font};font-size:10px;color:{{faint}};line-height:1.4;vertical-align:middle;padding-right:16px;">${data.disclaimer || ''}</td>
           ${(data.poweredByLogoUrl || data.poweredByLabel) ? `
           <td style="text-align:right;vertical-align:middle;white-space:nowrap;">
-            ${(data.poweredByLabel && !data.poweredByLogoUrl) ? `<div style="font-size:8px;letter-spacing:1.5px;color:#9ca3af;text-transform:uppercase;margin-bottom:4px;text-align:right;">${data.poweredByLabel}</div>` : ''}
+            ${(data.poweredByLabel && !data.poweredByLogoUrl) ? `<div style="font-size:8px;letter-spacing:1.5px;color:{{faint}};text-transform:uppercase;margin-bottom:4px;text-align:right;">${data.poweredByLabel}</div>` : ''}
             ${data.poweredByLogoUrl ? (data.poweredByLinkUrl ? `<a href="${wrapTrackingUrl(ensureAbsoluteUrl(data.poweredByLinkUrl), 'website_click', tracking, 'powered_by')}" style="display:inline-block;text-decoration:none;"><img src="${data.poweredByLogoUrl}" height="26" alt="Powered by" style="height:26px;display:inline-block;border:0;" /></a>` : `<img src="${data.poweredByLogoUrl}" height="26" alt="Powered by" style="height:26px;display:inline-block;border:0;" />`) : ''}
           </td>` : ''}
         </tr>
@@ -779,38 +824,39 @@ function generateImageCard(data: SignatureData, iconUrlMap?: IconUrlMap, forExpo
   return `<table cellpadding="0" cellspacing="0" border="0" width="${W}" style="font-family:${font};width:100%;max-width:${W}px;border-collapse:collapse;table-layout:fixed;">
   <!-- ROW 1: White section — contact left, photo right -->
   <tr>
-    <td width="${leftW}" style="width:${leftW}px;vertical-align:top;background-color:#ffffff;padding:24px 20px 0 24px;">
-      <div style="font-size:24px;font-weight:700;color:#111827;line-height:1.1;margin-bottom:4px;letter-spacing:-0.4px;">${data.fullName}</div>
-      ${data.jobTitle ? `<div style="font-size:13px;color:#4b5563;margin-bottom:16px;font-weight:500;">${data.jobTitle}${data.company ? ` - ${data.company}` : ''}</div>` : ''}
+    <td width="${leftW - 44}" style="width:${leftW - 44}px;vertical-align:top;background-color:{{paper}};padding:24px 20px 0 24px;">
+      <div style="font-size:24px;font-weight:700;color:{{strong}};line-height:1.1;margin-bottom:4px;letter-spacing:-0.4px;">${data.fullName}</div>
+      ${data.jobTitle || data.company ? `<div style="font-size:13px;color:{{role}};margin-bottom:16px;font-weight:500;">${[data.jobTitle, data.company].filter(Boolean).join(' - ')}</div>` : ''}
       <div style="margin-top:12px;">${contactItems.join('')}</div>
     </td>
-    <td width="${photoW}" height="${photoH}" style="width:${photoW}px;height:${photoH}px;vertical-align:bottom;background-color:#ffffff;padding:0;line-height:0;font-size:0;">
+    <td width="${photoW}" height="${photoH}"${overlap ? ' rowspan="2"' : ''} style="width:${photoW}px;height:${photoH}px;vertical-align:bottom;background-color:{{paper}};padding:0;line-height:0;font-size:0;">
       ${photoCell}
     </td>
   </tr>
-  <!-- ROW 2: Full-width colour bar -->
+  <!-- ROW 2: colour bar -->
   <tr>
-    <td colspan="2" style="width:100%;max-width:${W}px;background-color:${barColor};padding:0;">
-      <table cellpadding="0" cellspacing="0" border="0" width="${W}" style="width:100%;max-width:${W}px;height:${barH}px;table-layout:fixed;border-collapse:collapse;">
+    <td${overlap ? '' : ' colspan="2"'} style="width:100%;max-width:${barW}px;padding:0;vertical-align:bottom;">
+      <table cellpadding="0" cellspacing="0" border="0" width="${barW}" bgcolor="${barColor}" style="width:100%;max-width:${barW}px;height:${barH}px;table-layout:fixed;border-collapse:separate;background-color:${barColor};border-radius:${barRadius};">
         <tr style="vertical-align:top;">
-          <td width="${leftW}" style="width:${leftW}px;padding:16px 0 0 24px;vertical-align:top;">
+          <td width="${barLeftW - 24}" style="width:${barLeftW - 24}px;padding:16px 0 0 24px;vertical-align:top;">
             ${brandInBar}
           </td>
-          <td width="${photoW}" style="width:${photoW}px;padding:12px 24px 0 0;vertical-align:top;text-align:right;">
+          <td width="${barRightW - 24}" style="width:${barRightW - 24}px;padding:12px 24px 0 0;vertical-align:top;text-align:right;">
             ${barIcons}
           </td>
         </tr>
         <tr style="vertical-align:bottom;">
-          <td width="${leftW}" style="width:${leftW}px;padding:0 0 14px 24px;vertical-align:bottom;">
+          <td width="${barLeftW - 24}" style="width:${barLeftW - 24}px;padding:0 0 14px 24px;vertical-align:bottom;">
             ${data.brandTagline ? `<div style="font-size:10px;font-weight:700;letter-spacing:1.5px;color:${barText};text-transform:uppercase;">${data.brandTagline}</div>` : ''}
           </td>
-          <td width="${photoW}" style="width:${photoW}px;padding:0 24px 14px 0;vertical-align:bottom;text-align:right;">
+          <td width="${barRightW - 24}" style="width:${barRightW - 24}px;padding:0 24px 14px 0;vertical-align:bottom;text-align:right;">
             ${data.website ? `<a href="${wrapTrackingUrl(ensureAbsoluteUrl(data.website), 'website_click', tracking)}" style="font-size:11px;font-weight:700;letter-spacing:0.5px;color:${barText};text-decoration:none;text-transform:uppercase;">${data.website.replace(/^https?:\/\//, '')}</a>` : ''}
           </td>
         </tr>
       </table>
     </td>
   </tr>
+  ${extrasRow(data, tracking)}
   <!-- ROW 3: Footer (disclaimer + powered-by) -->
   ${footerRow}
 </table>`;
@@ -833,11 +879,11 @@ function generateHub(data: SignatureData, iconUrlMap?: IconUrlMap, forExport = f
 
   // ── Contact lines ──
   const contactParts: string[] = [];
-  if (data.email) contactParts.push(`<a href="mailto:${data.email}" style="color:${primary};text-decoration:none;font-size:12px;font-family:${font};font-weight:500;">${data.email}</a>`);
-  if (data.phone) contactParts.push(telLink(data.phone, `color:#4b5563;font-size:12px;font-family:${font};text-decoration:none;`));
-  if (data.mobile) contactParts.push(telLink(data.mobile, `color:#4b5563;font-size:12px;font-family:${font};text-decoration:none;`));
-  if (data.website) contactParts.push(`<a href="${wrapTrackingUrl(ensureAbsoluteUrl(data.website), 'website_click', tracking)}" style="color:${primary};text-decoration:none;font-size:12px;font-family:${font};font-weight:500;">${data.website.replace(/^https?:\/\//, '')}</a>`);
-  if (data.address) contactParts.push(addressLink(data.address, `color:#6b7280;font-size:11px;font-family:${font};text-decoration:none;`, tracking));
+  if (data.email) contactParts.push(`<a href="mailto:${data.email}" style="color:{{link}};text-decoration:none;font-size:12px;font-family:${font};font-weight:500;">${data.email}</a>`);
+  if (data.phone) contactParts.push(telLink(data.phone, `color:{{soft}};font-size:12px;font-family:${font};text-decoration:none;`));
+  if (data.mobile) contactParts.push(telLink(data.mobile, `color:{{soft}};font-size:12px;font-family:${font};text-decoration:none;`));
+  if (data.website) contactParts.push(`<a href="${wrapTrackingUrl(ensureAbsoluteUrl(data.website), 'website_click', tracking)}" style="color:{{link}};text-decoration:none;font-size:12px;font-family:${font};font-weight:500;">${data.website.replace(/^https?:\/\//, '')}</a>`);
+  if (data.address) contactParts.push(addressLink(data.address, `color:{{quiet}};font-size:11px;font-family:${font};text-decoration:none;`, tracking));
 
   // ── All platform links with labels ──
   const allPlatforms: Array<{ key: keyof typeof SVG_SOURCES; url: string; label: string }> = [
@@ -865,15 +911,15 @@ function generateHub(data: SignatureData, iconUrlMap?: IconUrlMap, forExport = f
   // Build labelled icon pills — each platform gets icon + label in a premium pill tag
   const iconPills = allPlatforms.map(s => {
     const iconUri = forExport
-      ? resolveIconUrlForExport(s.key, primary, iconUrlMap ?? {})
-      : resolveIconUrl(s.key, primary, iconUrlMap);
+      ? resolveIconUrlForExport(s.key, iconInk(data), iconUrlMap ?? {})
+      : resolveIconUrl(s.key, iconInk(data), iconUrlMap);
     if (!iconUri) return ''; // skip in export mode if no PNG available
     return `<a href="${wrapTrackingUrl(ensureAbsoluteUrl(s.url), 'social_click', tracking, s.key)}" title="${s.label}" style="display:inline-block;text-decoration:none;margin:0 6px 6px 0;vertical-align:top;">` +
-      `<table cellpadding="0" cellspacing="0" border="0" style="border:1px solid #e2e8f0;border-radius:6px;background-color:#ffffff;box-shadow:0 1px 2px rgba(0,0,0,0.02);border-collapse:collapse;">` +
+      `<table cellpadding="0" cellspacing="0" border="0" style="border:1px solid {{line}};border-radius:6px;background-color:{{paper}};box-shadow:0 1px 2px rgba(0,0,0,0.02);border-collapse:collapse;">` +
       `<tr>` +
       `<td style="padding:5px 9px;vertical-align:middle;white-space:nowrap;">` +
       `<img src="${iconUri}" width="14" height="14" alt="${s.label}" style="display:inline-block;vertical-align:middle;width:14px;height:14px;border:0;" />` +
-      `<span style="font-family:${font};font-size:11px;font-weight:600;color:#374151;margin-left:6px;vertical-align:middle;">${s.label}</span>` +
+      `<span style="font-family:${font};font-size:11px;font-weight:600;color:{{text}};margin-left:6px;vertical-align:middle;">${s.label}</span>` +
       `</td>` +
       `</tr>` +
       `</table>` +
@@ -886,16 +932,16 @@ function generateHub(data: SignatureData, iconUrlMap?: IconUrlMap, forExport = f
   const cta = ctaHtml(data, tracking);
   const disclaimer = disclaimerHtml(data);
   const verdiict = verdiictHtml(data, tracking);
-  const separator = `&nbsp;<span style="color:${primary};font-weight:700;">·</span>&nbsp;`;
+  const separator = `&nbsp;<span style="color:{{link}};font-weight:700;">·</span>&nbsp;`;
 
   // Footer row (powered-by)
   const hasFooter = !!(data.poweredByLogoUrl || data.poweredByLabel);
   const poweredBySection = hasFooter ? `
-    <div style="margin-top:12px;padding-top:10px;border-top:1px solid #e5e7eb;">
+    <div style="margin-top:12px;padding-top:10px;border-top:1px solid {{line}};">
       <table cellpadding="0" cellspacing="0" border="0" width="100%"><tr>
         <td></td>
         <td style="text-align:right;vertical-align:middle;white-space:nowrap;">
-          ${data.poweredByLabel ? `<div style="font-size:8px;letter-spacing:1.5px;color:#9ca3af;text-transform:uppercase;margin-bottom:4px;text-align:right;">${data.poweredByLabel}</div>` : ''}
+          ${data.poweredByLabel ? `<div style="font-size:8px;letter-spacing:1.5px;color:{{faint}};text-transform:uppercase;margin-bottom:4px;text-align:right;">${data.poweredByLabel}</div>` : ''}
           ${data.poweredByLogoUrl ? (data.poweredByLinkUrl ? `<a href="${wrapTrackingUrl(ensureAbsoluteUrl(data.poweredByLinkUrl), 'website_click', tracking, 'powered_by')}" style="display:inline-block;text-decoration:none;"><img src="${data.poweredByLogoUrl}" height="22" alt="Powered by" style="height:22px;display:inline-block;border:0;" /></a>` : `<img src="${data.poweredByLogoUrl}" height="22" alt="Powered by" style="height:22px;display:inline-block;border:0;" />`) : ''}
         </td>
       </tr></table>
@@ -903,22 +949,22 @@ function generateHub(data: SignatureData, iconUrlMap?: IconUrlMap, forExport = f
 
   const showPhotoCell = data.showPhoto && data.photoUrl;
 
-  return `<table cellpadding="0" cellspacing="0" border="0" style="font-family:${font};max-width:560px;border-collapse:collapse;">
+  return `<table cellpadding="0" cellspacing="0" border="0" style="font-family:${font};max-width:${signatureWidth(data)}px;border-collapse:collapse;">
   <tr><td colspan="2" style="height:3px;background-color:${primary};font-size:0;line-height:0;">&nbsp;</td></tr>
   <tr>
     ${showPhotoCell ? `<td style="padding:18px 16px 12px 0;vertical-align:top;width:80px;">${photo}</td>` : ''}
     <td style="padding:18px 0 12px 0;vertical-align:top;">
-      <div style="font-size:19px;font-weight:700;color:#111827;line-height:1.2;letter-spacing:-0.2px;">${data.fullName}</div>
-      ${data.jobTitle ? `<div style="font-size:12px;font-weight:600;color:${primary};margin-top:2px;">${data.jobTitle}${data.company ? `<span style="color:#9ca3af;font-weight:400;"> &bull; ${data.company}</span>` : ''}</div>` : ''}
-      ${data.department ? `<div style="font-size:11px;color:#9ca3af;margin-top:1px;">${data.department}</div>` : ''}
-      <div style="margin-top:8px;line-height:1.8;color:#4b5563;">${contactParts.join(separator)}</div>
+      <div style="font-size:19px;font-weight:700;color:{{strong}};line-height:1.2;letter-spacing:-0.2px;">${data.fullName}</div>
+      ${data.jobTitle || data.company ? `<div style="font-size:12px;font-weight:600;color:{{accent}};margin-top:2px;">${data.jobTitle}${data.jobTitle && data.company ? `<span style="color:{{faint}};font-weight:400;"> &bull; </span>` : ''}${data.company ? `<span style="color:{{faint}};font-weight:400;">${data.company}</span>` : ''}</div>` : ''}
+      ${data.department ? `<div style="font-size:11px;color:{{faint}};margin-top:1px;">${data.department}</div>` : ''}
+      <div style="margin-top:8px;line-height:1.8;color:{{soft}};">${contactParts.join(separator)}</div>
       ${logo ? `<div style="margin-top:10px;">${logo}</div>` : ''}
     </td>
   </tr>
   ${hasPlatforms ? `
   <tr>
-    <td colspan="2" style="padding:12px 0 4px 0;border-top:1px solid #f3f4f6;">
-      <div style="font-size:9px;font-weight:700;letter-spacing:1.5px;color:#9ca3af;text-transform:uppercase;margin-bottom:8px;">Find us on</div>
+    <td colspan="2" style="padding:12px 0 4px 0;border-top:1px solid {{line}};">
+      <div style="font-size:9px;font-weight:700;letter-spacing:1.5px;color:{{faint}};text-transform:uppercase;margin-bottom:8px;">Find us on</div>
       <div style="line-height:1;">${iconPills}</div>
     </td>
   </tr>` : ''}
@@ -960,16 +1006,16 @@ function generateBrandedCard(data: SignatureData, iconUrlMap?: IconUrlMap, forEx
 
   // ── White body: name, title, contact (above the card) ──
   const contactBodyItems: string[] = [];
-  if (data.phone) contactBodyItems.push(`<div style="font-size:13px;color:#374151;margin-bottom:4px;">${telLink(data.phone, 'color:#374151;text-decoration:none;')}</div>`);
-  if (data.mobile) contactBodyItems.push(`<div style="font-size:13px;color:#374151;margin-bottom:4px;">${telLink(data.mobile, 'color:#374151;text-decoration:none;')}</div>`);
-  if (data.email) contactBodyItems.push(`<div style="font-size:13px;color:#374151;margin-bottom:4px;"><a href="mailto:${data.email}" style="color:#374151;text-decoration:none;">${data.email}</a></div>`);
-  if (data.address) contactBodyItems.push(`<div style="font-size:12px;color:#6b7280;margin-top:8px;line-height:1.4;">${addressLink(data.address, 'color:#6b7280;text-decoration:none;', tracking)}</div>`);
+  if (data.phone) contactBodyItems.push(`<div style="font-size:13px;color:{{text}};margin-bottom:4px;">${telLink(data.phone, 'color:{{text}};text-decoration:none;')}</div>`);
+  if (data.mobile) contactBodyItems.push(`<div style="font-size:13px;color:{{text}};margin-bottom:4px;">${telLink(data.mobile, 'color:{{text}};text-decoration:none;')}</div>`);
+  if (data.email) contactBodyItems.push(`<div style="font-size:13px;color:{{text}};margin-bottom:4px;"><a href="mailto:${data.email}" style="color:{{text}};text-decoration:none;">${data.email}</a></div>`);
+  if (data.address) contactBodyItems.push(`<div style="font-size:12px;color:{{quiet}};margin-top:8px;line-height:1.4;">${addressLink(data.address, 'color:{{quiet}};text-decoration:none;', tracking)}</div>`);
 
   const whiteBody = `
   <tr>
-    <td style="background-color:#ffffff;padding:24px 0 20px ${cardPad}px;font-family:${font};">
-      <div style="font-size:24px;font-weight:700;color:#111827;line-height:1.1;margin-bottom:4px;letter-spacing:-0.3px;">${data.fullName || ''}</div>
-      ${(data.jobTitle || data.company) ? `<div style="font-size:13px;color:#4b5563;margin-bottom:14px;font-weight:500;">${[data.jobTitle, data.company].filter(Boolean).join(' - ')}</div>` : ''}
+    <td style="background-color:{{paper}};padding:24px 0 20px ${cardPad}px;font-family:${font};">
+      <div style="font-size:24px;font-weight:700;color:{{strong}};line-height:1.1;margin-bottom:4px;letter-spacing:-0.3px;">${data.fullName || ''}</div>
+      ${(data.jobTitle || data.company) ? `<div style="font-size:13px;color:{{role}};margin-bottom:14px;font-weight:500;">${[data.jobTitle, data.company].filter(Boolean).join(' - ')}</div>` : ''}
       ${contactBodyItems.length ? `<div style="margin-top:10px;">${contactBodyItems.join('')}</div>` : ''}
     </td>
   </tr>`;
@@ -1038,7 +1084,7 @@ function generateBrandedCard(data: SignatureData, iconUrlMap?: IconUrlMap, forEx
   // ── Disclaimer footer ──
   const footerRow = data.disclaimer ? `
   <tr>
-    <td style="background-color:#ffffff;border-top:1px solid #e5e7eb;padding:12px 0;font-family:${font};font-size:10px;color:#9ca3af;line-height:1.4;">${data.disclaimer}</td>
+    <td style="background-color:{{paper}};border-top:1px solid {{line}};padding:12px 0;font-family:${font};font-size:10px;color:{{faint}};line-height:1.4;">${data.disclaimer}</td>
   </tr>` : '';
 
   // ── Card banner table layout with email-safe corner rounded borders on cells ──
@@ -1062,55 +1108,36 @@ function generateBrandedCard(data: SignatureData, iconUrlMap?: IconUrlMap, forEx
   <tr>
     <td style="padding:0;">${cardBanner}</td>
   </tr>
+  ${extrasRow(data, tracking)}
   ${footerRow}
 </table>`;
 }
 
 // ─── Main Generator ───────────────────────────────────────────────────────────
-// Wrap generated HTML in a max-width outer table so the signature never
-// stretches to fill the full reading pane in email clients (Outlook, Gmail, etc.).
-// The outer table uses a fixed pixel width matching the card width for image-card
-// templates, or 600px for all others. This is the email-safe equivalent of max-width.
-function wrapWithMaxWidth(inner: string, maxW: number): string {
-  return `<table cellpadding="0" cellspacing="0" border="0" width="${maxW}" style="width:100%;max-width:${maxW}px;border-collapse:collapse;"><tr><td style="padding:0;">${inner}</td></tr></table>`;
+
+const GENERATORS: Record<SignatureData['template'], typeof generateClassic> = {
+  classic: generateClassic,
+  modern: generateModern,
+  minimal: generateMinimal,
+  bold: generateBold,
+  corporate: generateCorporate,
+  imagecard: generateImageCard,
+  hub: generateHub,
+  brandedcard: generateBrandedCard,
+};
+
+function generate(data: SignatureData, iconUrlMap: IconUrlMap | undefined, forExport: boolean, tracking?: TrackingContext): string {
+  const safe = safeSignature(data);
+  return finish((GENERATORS[safe.template] ?? generateClassic)(safe, iconUrlMap, forExport, tracking), safe);
 }
 
-export function generateSignatureHtml(data: SignatureData, iconUrlMap?: IconUrlMap): string {
-  // Preview mode — no tracking context, links stay as-is.
-  const cardW = data.imageCardWidth || 600;
-  switch (data.template) {
-    case 'classic': return wrapWithMaxWidth(generateClassic(data, iconUrlMap), 600);
-    case 'modern': return wrapWithMaxWidth(generateModern(data, iconUrlMap), 600);
-    case 'minimal': return wrapWithMaxWidth(generateMinimal(data, iconUrlMap), 600);
-    case 'bold': return wrapWithMaxWidth(generateBold(data, iconUrlMap), 600);
-    case 'corporate': return wrapWithMaxWidth(generateCorporate(data, iconUrlMap), 600);
-    case 'imagecard': return wrapWithMaxWidth(generateImageCard(data, iconUrlMap), cardW);
-    case 'hub': return wrapWithMaxWidth(generateHub(data, iconUrlMap), 600);
-    case 'brandedcard': return wrapWithMaxWidth(generateBrandedCard(data, iconUrlMap), cardW);
-    default: return wrapWithMaxWidth(generateClassic(data), 600);
-  }
-}
+/** For the screen: links stay as they are and icons are drawn on the spot. */
+export const generateSignatureHtml = (data: SignatureData, iconUrlMap?: IconUrlMap): string => generate(data, iconUrlMap, false);
 
 /**
- * Email-export variant: uses ONLY hosted PNG icon URLs.
- * NEVER falls back to SVG data URIs (Gmail blocks them).
- * iconUrlMap MUST be pre-populated with server-rendered PNGs.
- * Icons with no PNG entry are omitted from the output.
- *
- * When a `TrackingContext` is provided, all clickable links are wrapped
- * through the redirector service for server-side analytics.
+ * For emails. Icons only ever come from `iconUrlMap` (hosted PNGs, coloured with
+ * `iconInk`): Gmail blocks inline SVG, so an icon without one is left out. With a
+ * `TrackingContext` every link goes through the redirector, which counts it.
  */
-export function generateSignatureHtmlForExport(data: SignatureData, iconUrlMap: IconUrlMap, tracking?: TrackingContext): string {
-  const cardW = data.imageCardWidth || 600;
-  switch (data.template) {
-    case 'classic': return wrapWithMaxWidth(generateClassic(data, iconUrlMap, true, tracking), 600);
-    case 'modern': return wrapWithMaxWidth(generateModern(data, iconUrlMap, true, tracking), 600);
-    case 'minimal': return wrapWithMaxWidth(generateMinimal(data, iconUrlMap, true, tracking), 600);
-    case 'bold': return wrapWithMaxWidth(generateBold(data, iconUrlMap, true, tracking), 600);
-    case 'corporate': return wrapWithMaxWidth(generateCorporate(data, iconUrlMap, true, tracking), 600);
-    case 'imagecard': return wrapWithMaxWidth(generateImageCard(data, iconUrlMap, true, tracking), cardW);
-    case 'hub': return wrapWithMaxWidth(generateHub(data, iconUrlMap, true, tracking), 600);
-    case 'brandedcard': return wrapWithMaxWidth(generateBrandedCard(data, iconUrlMap, true, tracking), cardW);
-    default: return wrapWithMaxWidth(generateClassic(data, iconUrlMap, true, tracking), 600);
-  }
-}
+export const generateSignatureHtmlForExport = (data: SignatureData, iconUrlMap: IconUrlMap, tracking?: TrackingContext): string =>
+  generate(data, iconUrlMap, true, tracking);

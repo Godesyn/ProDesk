@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Plus, Check, Search, Package as PackageIcon, Sparkles } from 'lucide-react';
+import { Plus, Check, Search, Package as PackageIcon, Sparkles } from '../../components/icons';
 import { useTRPC } from '../../lib/trpc';
 import { formatCurrency } from '../../lib/utils';
 import { Input } from '../../components/ui/input';

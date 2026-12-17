@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'wouter';
-import { Loader2, MailX } from 'lucide-react';
+import { Loader2, MailX } from '../components/icons';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
 import { useTRPC } from '../lib/trpc';

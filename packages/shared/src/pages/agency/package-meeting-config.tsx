@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Pencil, Plus, Trash2, Users, AlertTriangle } from 'lucide-react';
+import { Pencil, Plus, Trash2, Users, AlertTriangle } from '../../components/icons';
 import { toast } from 'sonner';
 import { Dialog, DialogContent } from '../../components/ui/dialog';
 import { Button } from '../../components/ui/button';

@@ -4,3 +4,4 @@
  */
 export * from './types';
 export * from './generator';
+export { iconInk } from './finish';

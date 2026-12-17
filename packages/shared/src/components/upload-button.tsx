@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Upload } from 'lucide-react';
+import { Upload } from './icons';
 import { toast } from 'sonner';
 import { Button } from './ui/button';
 import { uploadFile, type UploadProgress } from '../lib/storage';

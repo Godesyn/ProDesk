@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useRoute, useSearch, useLocation, Link } from 'wouter';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Sparkles, Check, Loader2 } from 'lucide-react';
+import { ArrowLeft, Sparkles, Check, Loader2 } from '../../components/icons';
 import { toast } from 'sonner';
 import { toastError } from '../../lib/errors';
 import { checkoutReturnUrls } from '../../lib/url';

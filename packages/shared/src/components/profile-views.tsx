@@ -1,4 +1,4 @@
-import { Briefcase, Palette, Globe, Linkedin, FileText, Link2, Mail, Phone, MapPin } from 'lucide-react';
+import { Briefcase, Palette, Globe, Linkedin, FileText, Link2, Mail, Phone, MapPin } from './icons';
 import { AgencyVerifiedBadge } from './agency-verified-badge';
 import { Avatar, AvatarFallback, AvatarImage } from './ui/avatar';
 import { Badge } from './ui/badge';

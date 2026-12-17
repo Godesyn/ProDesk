@@ -11,5 +11,7 @@
       "@server/*": ["../../packages/server-shared/src/*"]
     }
   },
-  "include": ["src"]
+  "include": ["src"],
+  // Tests run from servers/backend, which has vitest.
+  "exclude": ["src/**/*.test.ts"]
 }

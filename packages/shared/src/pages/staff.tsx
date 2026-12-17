@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { UserCog, Plus, MoreHorizontal, Trash2, Pencil } from 'lucide-react';
+import { UserCog, Plus, MoreHorizontal, Trash2, Pencil } from '../components/icons';
 import { toast } from 'sonner';
 import { toastError } from '../lib/errors';
 import { useTRPC } from '../lib/trpc';

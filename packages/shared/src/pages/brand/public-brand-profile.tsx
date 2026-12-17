@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useRoute } from 'wouter';
-import { Globe, ChevronDown } from 'lucide-react';
+import { Globe, ChevronDown } from '../../components/icons';
 import { useTRPC } from '../../lib/trpc';
 import { cn, initialsOf } from '../../lib/utils';
 import { Card } from '../../components/ui/card';

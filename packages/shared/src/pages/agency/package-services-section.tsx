@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { GripVertical, ListChecks, Trash2 } from 'lucide-react';
+import { GripVertical, ListChecks, Trash2 } from '../../components/icons';
 import { SortableList } from '../../components/ui/sortable-list';
 import { CatalogPanel, type AddServicePayload } from '../proposals/catalog-panel';
 import { ServiceDetailDialog } from '../marketplace/service-detail-dialog';

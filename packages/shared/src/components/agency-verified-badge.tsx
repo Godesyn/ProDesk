@@ -1,4 +1,4 @@
-import { BadgeCheck } from 'lucide-react';
+import { BadgeCheck } from './icons';
 import { cn } from '../lib/utils';
 
 /**

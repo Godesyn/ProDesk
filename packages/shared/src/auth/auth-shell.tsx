@@ -20,7 +20,7 @@ import {
   Activity,
   AtSign,
   Inbox,
-} from 'lucide-react';
+} from '../components/icons';
 import { cn } from '../lib/utils';
 import { Input } from '../components/ui/input';
 import { PRODESK_CLIENT, type ProdeskClient } from '../lib/client-id';

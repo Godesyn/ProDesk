@@ -1,5 +1,5 @@
 import { Fragment } from 'react';
-import { Check } from 'lucide-react';
+import { Check } from '../../icons';
 import { DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator } from '../../ui/dropdown-menu';
 import { cn } from '../../../lib/utils';
 import { ContextOptionItem } from './context-option-item';

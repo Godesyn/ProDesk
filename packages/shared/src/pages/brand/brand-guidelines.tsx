@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Palette, Image as ImageIcon, Type, MessageCircle, MessageSquare, Plus, X, Loader2 } from 'lucide-react';
+import { Palette, Image as ImageIcon, Type, MessageCircle, MessageSquare, Plus, X, Loader2 } from '../../components/icons';
 import { toast } from 'sonner';
 import { useTRPC } from '../../lib/trpc';
 import { useActiveContext } from '../../hooks/use-active-context';

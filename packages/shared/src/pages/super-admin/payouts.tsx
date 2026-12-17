@@ -1,7 +1,7 @@
 import { Fragment, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { ChevronDown, ChevronUp, RefreshCw } from 'lucide-react';
+import { ChevronDown, ChevronUp, RefreshCw } from '../../components/icons';
 import { useTRPC } from '../../lib/trpc';
 import { toastError } from '../../lib/errors';
 import { formatDate, formatCurrency, initialsOf } from '../../lib/utils';

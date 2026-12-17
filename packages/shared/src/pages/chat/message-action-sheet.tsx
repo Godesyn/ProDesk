@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { Copy, CornerUpLeft, Download, SmilePlus } from 'lucide-react';
+import { Copy, CornerUpLeft, Download, SmilePlus } from '../../components/icons';
 import { toast } from 'sonner';
 import { createPortal } from 'react-dom';
 import { cn } from '../../lib/utils';

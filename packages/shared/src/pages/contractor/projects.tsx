@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useSearch } from 'wouter';
 import { useQuery } from '@tanstack/react-query';
-import { ClipboardCheck, ChevronDown, ChevronRight, ArrowDownUp, FileText } from 'lucide-react';
+import { ClipboardCheck, ChevronDown, ChevronRight, ArrowDownUp, FileText } from '../../components/icons';
 import { useTRPC } from '../../lib/trpc';
 import { cn, formatCurrency, formatDate } from '../../lib/utils';
 import { PageHeader } from '../../components/layout/page-header';

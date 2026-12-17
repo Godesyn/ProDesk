@@ -13,8 +13,12 @@ export const IS_EMBEDDED =
 export const SUITE_MESSAGE = 'prodesk:suite';
 export interface SuiteMessage {
   type: typeof SUITE_MESSAGE;
-  action: 'close' | 'signout';
-  /** Dashboard path to route to after closing (e.g. '/app/info-hub'). */
+  /**
+   * `at`: which page of the app is open now, so ProDesk's Strategist can answer about it.
+   * `refresh` goes the other way, from ProDesk to the app: something changed, read it again.
+   */
+  action: 'close' | 'signout' | 'at' | 'refresh';
+  /** Dashboard path to route to after closing (e.g. '/app/info-hub'), or for `at` the app's own path. */
   path?: string;
 }
 
@@ -22,6 +26,41 @@ export interface SuiteMessage {
 export function postToSuite(action: SuiteMessage['action'], path?: string) {
   const msg: SuiteMessage = { type: SUITE_MESSAGE, action, path };
   window.parent.postMessage(msg, originUrl(PRODESK_ORIGINS.dashboard));
+}
+
+const CHANGED = 'prodesk:changed';
+
+/** Something changed from outside the open app (e.g. the Strategist acted): ProDesk has it read again. */
+export function announceChange() {
+  window.dispatchEvent(new Event(CHANGED));
+}
+
+/** ProDesk's side of `announceChange`. */
+export function useOnChange(run: () => void) {
+  useEffect(() => {
+    addEventListener(CHANGED, run);
+    return () => removeEventListener(CHANGED, run);
+  }, [run]);
+}
+
+/** Inside ProDesk, reads everything again when ProDesk says something changed. */
+export function useRefreshFromSuite(refresh: () => void) {
+  useEffect(() => {
+    if (!IS_EMBEDDED) return;
+    const listen = (e: MessageEvent) => {
+      const message = e.data as Partial<SuiteMessage> | null;
+      if (e.source === window.parent && e.origin === originUrl(PRODESK_ORIGINS.dashboard) && message?.type === SUITE_MESSAGE && message.action === 'refresh') refresh();
+    };
+    addEventListener('message', listen);
+    return () => removeEventListener('message', listen);
+  }, [refresh]);
+}
+
+/** Inside ProDesk, keeps it told which page of the app is open. */
+export function useTellSuiteWhere(path: string) {
+  useEffect(() => {
+    if (IS_EMBEDDED) postToSuite('at', path);
+  }, [path]);
 }
 
 /** Is `origin` (a MessageEvent origin) one of our own frontends? */

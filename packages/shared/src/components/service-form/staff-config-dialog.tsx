@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Clock, X } from 'lucide-react';
+import { Clock, X } from '../icons';
 import { toast } from 'sonner';
 import { Dialog, DialogContent } from '../ui/dialog';
 import { Button } from '../ui/button';

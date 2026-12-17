@@ -1,4 +1,4 @@
-import { Minus, Plus } from 'lucide-react';
+import { Minus, Plus } from '../../components/icons';
 
 /** Small +/- quantity stepper bounded by a minimum (mirrors marketplace_cart_item.dart). */
 export function QuantityStepper({

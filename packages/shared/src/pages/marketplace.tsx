@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { useLocation } from 'wouter';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ShoppingBag, Search, ShoppingCart, Heart, Receipt, Store, ChevronDown, BadgeCheck, SlidersHorizontal } from 'lucide-react';
+import { ShoppingBag, Search, ShoppingCart, Heart, Receipt, Store, ChevronDown, BadgeCheck, SlidersHorizontal } from '../components/icons';
 import { toast } from 'sonner';
 import { toastError } from '../lib/errors';
 import { useTRPC } from '../lib/trpc';

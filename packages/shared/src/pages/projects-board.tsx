@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'wouter';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { DndContext, DragOverlay, useDroppable, PointerSensor, useSensor, useSensors, type DragEndEvent, type DragStartEvent, closestCorners, useDndContext } from '@dnd-kit/core';
-import { FolderKanban, CalendarDays, Settings, Search, SearchX, SlidersHorizontal, FileText, Users, Wrench, ShieldCheck, RotateCcw, ThumbsUp, CheckCircle2, Plus, ChevronsUpDown, CornerDownRight, X, ArrowUpDown, LayoutGrid, List } from 'lucide-react';
+import { FolderKanban, CalendarDays, Settings, Search, SearchX, SlidersHorizontal, FileText, Users, Wrench, ShieldCheck, RotateCcw, ThumbsUp, CheckCircle2, Plus, ChevronsUpDown, CornerDownRight, X, ArrowUpDown, LayoutGrid, List } from '../components/icons';
 import { toast } from 'sonner';
 import { supabase } from '../lib/supabase';
 import { subscribeResilient } from '../lib/resilient-channel';

@@ -1,4 +1,4 @@
-import { ImageIcon, Trash2 } from 'lucide-react';
+import { ImageIcon, Trash2 } from '../icons';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { UploadButton } from '../upload-button';

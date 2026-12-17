@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { FileText, Image as ImageIcon, Type, Pencil, Trash2, Upload, Eye, Check, X, GripVertical, Highlighter } from 'lucide-react';
+import { FileText, Image as ImageIcon, Type, Pencil, Trash2, Upload, Eye, Check, X, GripVertical, Highlighter } from '../../components/icons';
 import { toast } from 'sonner';
 import {
   DndContext, closestCenter, PointerSensor, useSensor, useSensors, type DragEndEvent,

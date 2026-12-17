@@ -161,6 +161,7 @@ export const AI_FEATURES: AiFeature[] = [
   { source: 'logo_system', label: 'Design system', group: 'Logo Studio', defaultModelId: BALANCED, hint: 'Derives palette and type from a chosen mark.' },
   { source: 'logo_inspector', label: 'Inspector commands', group: 'Logo Studio', defaultModelId: CHEAP, hint: 'Plain language to inspector settings. Mechanical.' },
   { source: 'logo_uniqueness', label: 'Uniqueness score', group: 'Logo Studio', defaultModelId: CHEAP, hint: 'Scores distinctiveness 0–100.' },
+  { source: 'signature_design', label: 'Signature designs', group: 'SigKitt', defaultModelId: BALANCED, hint: 'Turns a short brief into three on-brand signatures.' },
   // Payments (EziQuotes).
   { source: 'proposal_draft', label: 'Proposal draft', group: 'Payments', defaultModelId: BALANCED, hint: 'Client-facing copy. Goes out under our name.' },
   { source: 'proposal_rewrite', label: 'Tone rewrite', group: 'Payments', defaultModelId: BALANCED, hint: 'Inline rewrite of a selected passage.' },

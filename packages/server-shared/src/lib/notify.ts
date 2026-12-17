@@ -24,13 +24,15 @@ export async function createTask(values: TaskInsert, db = defaultDb) {
   return task;
 }
 
-/** Enqueue a transactional email job (processed by the BullMQ worker). */
-export async function enqueueEmail(name: string, payload: Record<string, unknown>) {
+/** Enqueue a transactional email job (processed by the BullMQ worker). False = it couldn't be queued. */
+export async function enqueueEmail(name: string, payload: Record<string, unknown>): Promise<boolean> {
   try {
     await emailQueue.add(name, payload, { removeOnComplete: true, attempts: 3 });
+    return true;
   } catch (err) {
     // Don't fail the request if Redis is down — log and move on.
     console.error('[notify] failed to enqueue email', name, (err as Error).message);
+    return false;
   }
 }
 

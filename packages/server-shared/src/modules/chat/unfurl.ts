@@ -1,5 +1,4 @@
-import { lookup } from 'node:dns/promises';
-import { isIP } from 'node:net';
+import { BOT_USER_AGENT, safeUrl } from '../../lib/safe-url.js';
 
 /**
  * LINK UNFURLING — turning a pasted URL into a card.
@@ -14,8 +13,7 @@ import { isIP } from 'node:net';
  *
  *   1. http(s) only. `file:`, `gopher:` and friends are a way to read the disk.
  *   2. Every hop's IP is resolved and checked against the private ranges BEFORE
- *      the request goes out — link-local included, which is where cloud metadata
- *      services live and is the single most valuable target on a hosted box.
+ *      the request goes out — see lib/safe-url.ts.
  *   3. Redirects are followed MANUALLY, so a public URL cannot 302 to
  *      169.254.169.254 and skip the check. A redirect is a new URL and gets the
  *      full inspection again.
@@ -41,9 +39,6 @@ export interface LinkPreview {
 const FETCH_TIMEOUT_MS = 5_000;
 const MAX_BYTES = 512 * 1024;
 const MAX_REDIRECTS = 3;
-/** A real UA: a lot of sites serve nothing at all to an unrecognised client. */
-const USER_AGENT =
-  'Mozilla/5.0 (compatible; ProdeskBot/1.0; +https://prodesk.com) Chrome/124 Safari/537.36';
 
 /* ── Cache ────────────────────────────────────────────────────────────────
  * In-process, TTL'd, bounded. Per-instance rather than shared, which is the
@@ -82,58 +77,6 @@ function writeCache(key: string, value: LinkPreview | null): void {
   }
 }
 
-/* ── Address safety ───────────────────────────────────────────────────────── */
-
-/** Private, loopback, link-local and other non-routable space, v4 and v6. */
-function isPrivateAddress(address: string): boolean {
-  const family = isIP(address);
-  if (family === 4) {
-    const [a, b] = address.split('.').map(Number);
-    if (a === 10 || a === 127 || a === 0) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 169 && b === 254) return true; // link-local → cloud metadata
-    if (a === 100 && b >= 64 && b <= 127) return true; // carrier-grade NAT
-    if (a >= 224) return true; // multicast + reserved
-    return false;
-  }
-  if (family === 6) {
-    const v6 = address.toLowerCase();
-    if (v6 === '::' || v6 === '::1') return true;
-    if (v6.startsWith('fe80') || v6.startsWith('fc') || v6.startsWith('fd')) return true;
-    // v4-mapped (::ffff:10.0.0.1) — check the embedded address, not the wrapper.
-    const mapped = v6.match(/::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-    if (mapped) return isPrivateAddress(mapped[1]);
-    return false;
-  }
-  return true; // not an IP we understand → refuse
-}
-
-/** Parse + vet a URL. Returns null for anything we will not fetch. */
-async function safeUrl(raw: string): Promise<URL | null> {
-  let url: URL;
-  try {
-    url = new URL(raw);
-  } catch {
-    return null;
-  }
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
-  // An IP literal is checked directly; a name is resolved first. Both paths end
-  // at the same test, because "is this address ours" is the only real question.
-  const literal = isIP(url.hostname) ? url.hostname : null;
-  if (literal) return isPrivateAddress(literal) ? null : url;
-  try {
-    const addresses = await lookup(url.hostname, { all: true });
-    if (!addresses.length) return null;
-    // ALL of them, not the first: a name that resolves to one public and one
-    // private address is a deliberate attack, not a misconfiguration.
-    if (addresses.some((a) => isPrivateAddress(a.address))) return null;
-    return url;
-  } catch {
-    return null;
-  }
-}
-
 /* ── Fetch ────────────────────────────────────────────────────────────────── */
 
 /**
@@ -150,7 +93,7 @@ async function fetchHtml(start: URL): Promise<{ html: string; finalUrl: URL } | 
         redirect: 'manual',
         signal: controller.signal,
         headers: {
-          'user-agent': USER_AGENT,
+          'user-agent': BOT_USER_AGENT,
           accept: 'text/html,application/xhtml+xml',
           'accept-language': 'en',
         },

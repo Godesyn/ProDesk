@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { useLocation } from 'wouter';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { ChevronsUpDown, PlusCircle, Pencil, Loader2 } from 'lucide-react';
+import { ChevronsUpDown, PlusCircle, Pencil, Loader2 } from '../../icons';
 import { useCurrentUser } from '../../../auth/auth-context';
 import { useTRPC } from '../../../lib/trpc';
 import { uploadFile } from '../../../lib/storage';

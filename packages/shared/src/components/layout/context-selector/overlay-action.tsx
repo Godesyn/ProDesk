@@ -1,4 +1,4 @@
-import type { LucideIcon } from 'lucide-react';
+import type { LucideIcon } from '../../icons';
 
 /**
  * A footer action row in the context-selector overlay (e.g. "Add role") —

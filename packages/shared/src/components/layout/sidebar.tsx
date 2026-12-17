@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useLocation } from 'wouter';
-import { X, PanelLeftClose, PanelLeftOpen, ChevronDown, ChevronRight, type LucideIcon } from 'lucide-react';
+import { X, PanelLeftClose, PanelLeftOpen, ChevronDown, ChevronRight, type LucideIcon } from '../icons';
 import { cn } from '../../lib/utils';
 import { ENV_BADGE } from '../../lib/app-env';
 import { Tooltip } from '../ui/tooltip';

@@ -57,6 +57,8 @@ export interface PendingAction {
     | 'update_signature_member'
     | 'update_signature_settings'
     | 'create_signature_campaign'
+    | 'apply_signature_design'
+    | 'send_signature_steps'
     | 'create_support_ticket'
     | 'create_brand'
     // ── Chat, the messenger (tools/messenger.ts) ─────────────────────────

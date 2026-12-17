@@ -9,6 +9,7 @@ import {
   sessionProcedure,
 } from '../trpc/trpc.js';
 import type { DB } from '../db/index.js';
+import type { AuthUser } from '../trpc/context.js';
 import {
   users,
   userAgencies,
@@ -24,7 +25,9 @@ import {
   handleStaffPermissionGranted,
 } from '../modules/chat/threads.js';
 import { expandAgencyPermissions } from '../trpc/permissions.js';
-import { verifyInviteToken } from '../lib/invite-token.js';
+import { readInviteToken, verifyInviteToken } from '../lib/invite-token.js';
+import { DESK_APPS } from '../modules/desk/apps.js';
+import { appRole, deskRole } from '../modules/desk/roles.js';
 import { connectContractorViaInvite } from '../modules/contractor/connect.js';
 import { completeSystemTask } from './tasks.js';
 import { supabaseAdmin } from '../lib/supabase.js';
@@ -34,7 +37,16 @@ import {
   buildVerificationEmail,
   buildPasswordResetEmail,
   buildPasswordResetOtpEmail,
+  buildEmailCodeEmail,
+  buildSignInPausedEmail,
 } from '../modules/email/auth-emails.js';
+import {
+  checkEmailCode,
+  issueEmailCode,
+  liveEmailCode,
+} from '../modules/auth/email-code.js';
+import { mayNotifyOwner, recordFailedSignIn } from '../modules/auth/sign-in-guard.js';
+import { HOUR, MINUTE, assertRateLimits } from '../lib/rate-limit.js';
 import { enqueueEmail } from '../lib/notify.js';
 import { joinBetaOnProvisioning, resolveBetaJoin } from '../modules/beta/versions.js';
 
@@ -84,6 +96,60 @@ async function assertValidResetOtp(db: DB, email: string, code: string): Promise
     throw new TRPCError({ code: 'BAD_REQUEST', message: 'Incorrect code.' });
   }
   return row.id;
+}
+
+/** Create and email a sign-up code. Returns what the code screen needs to show. */
+async function sendSignupCode(
+  db: DB,
+  userId: string,
+  email: string,
+  opts: { skipGap?: boolean } = {},
+) {
+  const issued = await issueEmailCode(db, userId, opts);
+  if (issued.status === 'issued') {
+    // No `channel`: this is mail the person just asked for, so an old
+    // unsubscribe must not swallow it.
+    await sendEmail({ to: email, ...buildEmailCodeEmail({ code: issued.code }) });
+  }
+  return { status: issued.status, resendInSec: issued.resendInSec };
+}
+
+/** Set `isEmailVerified`, provisioning the users row if it isn't there yet. */
+async function setEmailVerified(db: DB, auth: AuthUser) {
+  const [updated] = await db
+    .update(users)
+    .set({ isEmailVerified: true })
+    .where(eq(users.id, auth.id))
+    .returning();
+  if (updated) return updated;
+  // Row not provisioned yet — create it verified, then attach the standard
+  // support thread (mirrors ensureUser; best-effort, never blocks).
+  const [created] = await db
+    .insert(users)
+    .values({
+      id: auth.id,
+      email: auth.email,
+      firstName: auth.firstName,
+      lastName: auth.lastName,
+      isEmailVerified: true,
+    })
+    .onConflictDoUpdate({ target: users.id, set: { isEmailVerified: true } })
+    .returning();
+  try {
+    await ensurePlatformAdminThread(created.id, db);
+  } catch {
+    /* support thread is best-effort */
+  }
+  return created;
+}
+
+/** GoTrue's "that address is taken" errors, across its versions. */
+function isEmailTakenError(err: { code?: string; message?: string } | null): boolean {
+  return (
+    err?.code === 'email_exists' ||
+    err?.code === 'user_already_exists' ||
+    /already been registered|already registered/i.test(err?.message ?? '')
+  );
 }
 
 /** Inviter display name from a user row (first+last, else "Someone"). */
@@ -274,9 +340,15 @@ export const authRouter = router({
         password: z.string().min(6),
         firstName: z.string().optional(),
         lastName: z.string().optional(),
+        /** 'code' = the new 6-digit screen; 'link' = the emailed link the other
+         *  frontends' verify screen still waits for. */
+        verifyWith: z.enum(['link', 'code']).default('link'),
       }),
     )
     .mutation(async ({ ctx, input }) => {
+      if (input.verifyWith === 'code' && input.password.length < 8) {
+        throw new TRPCError({ code: 'BAD_REQUEST', message: 'Use at least 8 characters.' });
+      }
       const { data: created, error: createErr } =
         await supabaseAdmin.auth.admin.createUser({
           email: input.email,
@@ -289,9 +361,17 @@ export const authRouter = router({
         });
       if (createErr || !created?.user) {
         throw new TRPCError({
-          code: 'BAD_REQUEST',
+          code: isEmailTakenError(createErr) ? 'CONFLICT' : 'BAD_REQUEST',
           message: createErr?.message ?? 'Could not create account',
         });
+      }
+      if (input.verifyWith === 'code') {
+        // Best-effort: the account works, and the code screen sends another one
+        // if it finds none waiting.
+        await sendSignupCode(ctx.db, created.user.id, input.email).catch((err) =>
+          console.error('[auth] signUp code email failed', (err as Error).message),
+        );
+        return { ok: true };
       }
       // Branded verification link (best-effort: the account already works without
       // it; the user can resend from the banner). Redeeming the magic link proves
@@ -302,7 +382,7 @@ export const authRouter = router({
           email: input.email,
         });
       if (!linkErr && link?.properties?.hashed_token) {
-        const verificationUrl = `${ctx.clientOrigin}/auth/confirm?token_hash=${encodeURIComponent(
+        const verificationUrl = `${emailBaseUrl(ctx.clientOrigin)}/auth/confirm?token_hash=${encodeURIComponent(
           link.properties.hashed_token,
         )}&type=magiclink`;
         await sendEmail({
@@ -343,7 +423,7 @@ export const authRouter = router({
         );
         return { sent: true };
       }
-      const verificationUrl = `${ctx.clientOrigin}/auth/confirm?token_hash=${encodeURIComponent(
+      const verificationUrl = `${emailBaseUrl(ctx.clientOrigin)}/auth/confirm?token_hash=${encodeURIComponent(
         data.properties.hashed_token,
       )}&type=magiclink`;
       await sendEmail({
@@ -362,33 +442,128 @@ export const authRouter = router({
    * before the app `users` row exists; in that case we provision it verified.
    * Idempotent.
    */
-  markEmailVerified: sessionProcedure.mutation(async ({ ctx }) => {
-    const [updated] = await ctx.db
-      .update(users)
-      .set({ isEmailVerified: true })
-      .where(eq(users.id, ctx.auth.id))
-      .returning();
-    if (updated) return updated;
-    // Row not provisioned yet — create it verified, then attach the standard
-    // support thread (mirrors ensureUser; best-effort, never blocks).
-    const [created] = await ctx.db
-      .insert(users)
-      .values({
-        id: ctx.auth.id,
-        email: ctx.auth.email,
-        firstName: ctx.auth.firstName,
-        lastName: ctx.auth.lastName,
-        isEmailVerified: true,
-      })
-      .onConflictDoUpdate({ target: users.id, set: { isEmailVerified: true } })
-      .returning();
-    try {
-      await ensurePlatformAdminThread(created.id, ctx.db);
-    } catch {
-      /* support thread is best-effort */
-    }
-    return created;
-  }),
+  markEmailVerified: sessionProcedure.mutation(({ ctx }) =>
+    setEmailVerified(ctx.db, ctx.auth),
+  ),
+
+  /**
+   * Is this address already in use? Asked when the sign-up form's email field
+   * loses focus, so the person finds out before choosing a password.
+   *
+   * It does confirm whether an address has an account — sign-up itself already
+   * does — so it is capped per caller, and fails closed if the cap can't be read.
+   */
+  emailTaken: publicProcedure
+    .input(z.object({ email: z.string().trim().email() }))
+    .mutation(async ({ ctx, input }) => {
+      const who = ctx.ip ?? 'unknown';
+      await assertRateLimits(
+        [
+          { key: `auth:taken:${who}:10m`, limit: 20, windowMs: 10 * MINUTE },
+          { key: `auth:taken:${who}:1h`, limit: 60, windowMs: HOUR },
+        ],
+        'Too many checks. Try again shortly.',
+      );
+      const [row] = await ctx.db
+        .select({ id: users.id })
+        .from(users)
+        .where(sql`lower(${users.email}) = lower(${input.email})`)
+        .limit(1);
+      return { taken: !!row };
+    }),
+
+  /**
+   * Send the 6-digit sign-up code. `onlyIfNone` is what the code screen calls
+   * when it opens: it reports on the code already in the inbox, and sends one
+   * only if there isn't a usable one (the person left and came back later).
+   */
+  sendEmailCode: sessionProcedure
+    .input(z.object({ onlyIfNone: z.boolean().default(false) }))
+    .mutation(async ({ ctx, input }) => {
+      if (input.onlyIfNone) {
+        const live = await liveEmailCode(ctx.db, ctx.auth.id);
+        if (live) return { status: 'live' as const, resendInSec: live.resendInSec };
+      }
+      // The users row, when it exists, holds the corrected address; the token
+      // still carries the old one until it refreshes.
+      const [row] = await ctx.db
+        .select({ email: users.email })
+        .from(users)
+        .where(eq(users.id, ctx.auth.id))
+        .limit(1);
+      return sendSignupCode(ctx.db, ctx.auth.id, row?.email ?? ctx.auth.email);
+    }),
+
+  /** Check the typed code; a correct one confirms the account's email. */
+  verifyEmailCode: sessionProcedure
+    .input(z.object({ code: z.string().regex(/^\d{6}$/, 'Enter the 6-digit code.') }))
+    .mutation(async ({ ctx, input }) => {
+      const result = await checkEmailCode(ctx.db, ctx.auth.id, input.code);
+      if (result.status === 'ok') await setEmailVerified(ctx.db, ctx.auth);
+      return result;
+    }),
+
+  /**
+   * "Change email" on the code screen: fix a mistyped address before it has been
+   * confirmed, and send the code to the right one. Refused once the address is
+   * verified — changing it after that is an account-settings job.
+   */
+  changeSignupEmail: sessionProcedure
+    .input(z.object({ email: z.string().trim().email() }))
+    .mutation(async ({ ctx, input }) => {
+      const [row] = await ctx.db
+        .select({ isEmailVerified: users.isEmailVerified })
+        .from(users)
+        .where(eq(users.id, ctx.auth.id))
+        .limit(1);
+      if (row?.isEmailVerified || (ctx.auth.provider ?? 'email') !== 'email') {
+        throw new TRPCError({ code: 'FORBIDDEN', message: 'This email is already confirmed.' });
+      }
+      const email = input.email.toLowerCase();
+      const { error } = await supabaseAdmin.auth.admin.updateUserById(ctx.auth.id, {
+        email,
+        email_confirm: true,
+      });
+      if (error) {
+        throw new TRPCError({
+          code: isEmailTakenError(error) ? 'CONFLICT' : 'BAD_REQUEST',
+          message: isEmailTakenError(error)
+            ? 'An account already uses this email.'
+            : error.message,
+        });
+      }
+      await ctx.db.update(users).set({ email }).where(eq(users.id, ctx.auth.id));
+      return sendSignupCode(ctx.db, ctx.auth.id, email, { skipGap: true });
+    }),
+
+  /**
+   * The password form reports a failed sign-in. After 5 in 15 minutes it answers
+   * with the time to try again, and the account's owner is emailed (once a day).
+   * The answer is the same whether or not the address has an account.
+   */
+  signInFailed: publicProcedure
+    .input(z.object({ email: z.string().trim().email() }))
+    .mutation(async ({ ctx, input }) => {
+      const { lockedUntil } = await recordFailedSignIn(input.email, ctx.ip ?? null);
+      if (lockedUntil) {
+        const [row] = await ctx.db
+          .select({ email: users.email })
+          .from(users)
+          .where(sql`lower(${users.email}) = lower(${input.email})`)
+          .limit(1);
+        if (row && (await mayNotifyOwner(input.email))) {
+          await sendEmail({
+            to: row.email,
+            ...buildSignInPausedEmail({
+              resetUrl: `${emailBaseUrl(ctx.clientOrigin)}/forgot-password`,
+            }),
+          }).catch((err) =>
+            console.error('[auth] sign-in notice failed', (err as Error).message),
+          );
+        }
+      }
+      return { lockedUntil: lockedUntil?.toISOString() ?? null };
+    }),
 
   /**
    * Request a password reset (replaces `supabase.auth.resetPasswordForEmail`).
@@ -410,7 +585,7 @@ export const authRouter = router({
         );
         return { sent: true };
       }
-      const resetUrl = `${ctx.clientOrigin}/auth/action?token_hash=${encodeURIComponent(
+      const resetUrl = `${emailBaseUrl(ctx.clientOrigin)}/auth/action?token_hash=${encodeURIComponent(
         data.properties.hashed_token,
       )}&type=recovery`;
       await sendEmail({
@@ -525,6 +700,58 @@ export const authRouter = router({
     }),
 
   /**
+   * What a team invite link is for, so the sign-up screen can say who is asking
+   * and fill in the address. Null for other kinds of invite; `seat: null` when
+   * the link has expired, been used or been withdrawn.
+   */
+  teamInvite: publicProcedure
+    .input(z.object({ token: z.string() }))
+    .query(async ({ ctx, input }) => {
+      const read = await readInviteToken(input.token);
+      if (!read) return { seat: null, inviter: null };
+      if (read.invite.kind !== 'staff') return null;
+      const [row] = await ctx.db
+        .select({
+          email: staff.email,
+          status: staff.status,
+          permissions: staff.permissions,
+          brand: brands.businessName,
+          agency: agencies.businessName,
+          firstName: users.firstName,
+          lastName: users.lastName,
+          inviterEmail: users.email,
+        })
+        .from(staff)
+        .leftJoin(brands, eq(brands.id, staff.brandId))
+        .leftJoin(agencies, eq(agencies.id, staff.agencyId))
+        .leftJoin(users, eq(users.id, staff.invitedBy))
+        .where(eq(staff.id, read.invite.staffId))
+        .limit(1);
+      const inviter = row && ([row.firstName, row.lastName].filter(Boolean).join(' ').trim() || row.inviterEmail);
+      if (row?.status !== 'pending' || read.expiresAt <= new Date()) {
+        return { seat: null, inviter: inviter ?? null };
+      }
+      const [account] = await ctx.db
+        .select({ id: users.id })
+        .from(users)
+        .where(sql`lower(${users.email}) = lower(${row.email})`)
+        .limit(1);
+      const access = { isOwner: false, permissions: row.permissions };
+      return {
+        seat: {
+          email: row.email,
+          team: row.brand ?? row.agency ?? 'the team',
+          // An agency's seats aren't described in ProDesk's roles and apps.
+          role: row.brand ? deskRole(access) : null,
+          apps: row.brand ? DESK_APPS.filter((app) => appRole(app, access)) : [],
+          hasAccount: !!account,
+          expiresAt: read.expiresAt,
+        },
+        inviter: inviter ?? null,
+      };
+    }),
+
+  /**
    * Redeem a new-user invitation token (the `/signup?invite=<token>` link). Called
    * by the client once the invited user has signed up AND verified their email.
    * The token is signed + email-matched so a forwarded link can't be claimed by a
@@ -548,7 +775,8 @@ export const authRouter = router({
         };
       // The invite link is a signed secret delivered to the intended inbox, so we
       // accept whoever redeems it and adopt the email they actually signed up with
-      // (no rejection on a different address) — true for every invitation path.
+      // (no rejection on a different address) — true for every invitation path but
+      // one: a seat on a brand's team is for the address it was sent to.
 
       if (invite.kind === 'staff') {
         const member = (
@@ -562,6 +790,19 @@ export const authRouter = router({
           return {
             kind: 'invalid' as const,
             reason: 'This invitation is no longer available.',
+          };
+        }
+        // Once someone has the seat, the same link must not hand it to another.
+        if (member.status === 'active' && member.userId !== ctx.user.id) {
+          return {
+            kind: 'invalid' as const,
+            reason: 'This invitation has already been used.',
+          };
+        }
+        if (member.brandId && member.email.toLowerCase() !== ctx.user.email.toLowerCase()) {
+          return {
+            kind: 'invalid' as const,
+            reason: `This invitation is for ${member.email}. Log in with that email to accept it.`,
           };
         }
         const [updated] = await ctx.db

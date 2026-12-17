@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Download, FileText, Play } from 'lucide-react';
+import { Download, FileText, Play } from '../../components/icons';
 import { cn, formatNumber } from '../../lib/utils';
 import { downloadFile } from '../../lib/download';
 import { inlineBox, knownRatio, rememberRatio, UNKNOWN_RATIO } from '../../lib/media-size';

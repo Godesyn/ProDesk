@@ -1,4 +1,4 @@
-import { SignJWT, jwtVerify } from 'jose';
+import { SignJWT, jwtVerify, type JWTPayload } from 'jose';
 import { env } from './env.js';
 
 /**
@@ -19,7 +19,8 @@ import { env } from './env.js';
  *                 the new account (auth.redeemInvite + connectViaToken).
  *
  * Tokens are HS256-signed with the project JWT secret, so an unsigned/forged link
- * can't fabricate a connection to an arbitrary agency. They are NOT email-bound on
+ * can't fabricate a connection to an arbitrary agency. An invite to a BRAND's team
+ * only works for the address it was sent to. The others are NOT email-bound on
  * redemption: whoever signs up through the link is accepted, and the record adopts
  * the email they actually used (the `email` claim is informational only).
  */
@@ -42,21 +43,32 @@ export async function signInviteToken(payload: InvitePayload, expiresInDays = 30
 }
 
 export async function verifyInviteToken(token: string): Promise<InvitePayload | null> {
+  const read = await readInviteToken(token);
+  return read && read.expiresAt > new Date() ? read.invite : null;
+}
+
+/** Like `verifyInviteToken`, but also reads a genuine link that has run out, to say whose it was. */
+export async function readInviteToken(token: string): Promise<{ invite: InvitePayload; expiresAt: Date } | null> {
   try {
-    const { payload } = await jwtVerify(token, secret, { issuer: ISSUER });
-    const email = payload.email;
-    if (typeof email !== 'string') return null;
-    if (payload.kind === 'staff' && typeof payload.staffId === 'string') {
-      return { kind: 'staff', email, staffId: payload.staffId };
-    }
-    if (payload.kind === 'contractor' && typeof payload.agencyId === 'string') {
-      return { kind: 'contractor', email, agencyId: payload.agencyId, note: typeof payload.note === 'string' ? payload.note : undefined };
-    }
-    if (payload.kind === 'proposal' && typeof payload.proposalId === 'string' && typeof payload.brandId === 'string') {
-      return { kind: 'proposal', email, proposalId: payload.proposalId, brandId: payload.brandId };
-    }
-    return null;
+    const { payload } = await jwtVerify(token, secret, { issuer: ISSUER, currentDate: new Date(0) });
+    const invite = toInvite(payload);
+    return invite && payload.exp ? { invite, expiresAt: new Date(payload.exp * 1000) } : null;
   } catch {
     return null;
   }
+}
+
+function toInvite(payload: JWTPayload): InvitePayload | null {
+  const { email } = payload;
+  if (typeof email !== 'string') return null;
+  if (payload.kind === 'staff' && typeof payload.staffId === 'string') {
+    return { kind: 'staff', email, staffId: payload.staffId };
+  }
+  if (payload.kind === 'contractor' && typeof payload.agencyId === 'string') {
+    return { kind: 'contractor', email, agencyId: payload.agencyId, note: typeof payload.note === 'string' ? payload.note : undefined };
+  }
+  if (payload.kind === 'proposal' && typeof payload.proposalId === 'string' && typeof payload.brandId === 'string') {
+    return { kind: 'proposal', email, proposalId: payload.proposalId, brandId: payload.brandId };
+  }
+  return null;
 }

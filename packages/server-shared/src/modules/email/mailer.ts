@@ -66,6 +66,8 @@ export interface MailInput {
   to: string;
   subject: string;
   html: string;
+  /** Who a reply goes to, when that isn't us. */
+  replyTo?: string;
   /** Optional unsubscribe channel — if the recipient opted out of it, the send is suppressed. */
   channel?: UnsubscribeChannel;
   /** Optional file attachments (proposal documents, digital products). */
@@ -116,7 +118,7 @@ async function superAdminForwardingTarget(to: string): Promise<string | null> {
  * unsubscribed from that channel (single source of truth — callers no longer
  * need to pre-check the email_unsubscribes table).
  */
-export async function sendEmail({ to, subject, html, channel, attachments }: MailInput): Promise<void> {
+export async function sendEmail({ to, subject, html, replyTo, channel, attachments }: MailInput): Promise<void> {
   if (channel && (await isUnsubscribed(to, channel))) {
     console.log(`[mail] suppressed → ${to}: ${subject} (unsubscribed from ${channel})`);
     return;
@@ -133,7 +135,7 @@ export async function sendEmail({ to, subject, html, channel, attachments }: Mai
     console.log(`[mail] (no SMTP) → ${recipient}: ${subject}`);
     return;
   }
-  await transporter.sendMail({ from: env.EMAIL_FROM, to: recipient, subject, html, attachments });
+  await transporter.sendMail({ from: env.EMAIL_FROM, to: recipient, replyTo, subject, html, attachments });
   console.log(`[mail] sent → ${recipient}: ${subject}`);
 }
 

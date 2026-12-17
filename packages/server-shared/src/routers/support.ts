@@ -10,7 +10,7 @@
  */
 import { z } from 'zod';
 import { TRPCError } from '@trpc/server';
-import { and, count, desc, eq, ilike, inArray, or, type SQL } from 'drizzle-orm';
+import { and, count, desc, eq, getTableColumns, ilike, inArray, or, sql, type SQL } from 'drizzle-orm';
 import {
   supportTickets,
   supportTicketComments,
@@ -164,7 +164,15 @@ export const supportRouter = router({
       );
       const [rows, [{ value: total }]] = await Promise.all([
         ctx.db
-          .select()
+          .select({
+            ...getTableColumns(supportTickets),
+            /** The newest message, for the line under the subject. */
+            preview: sql<string | null>`(
+              select left(c.body, 140) from ${supportTicketComments} c
+              where c.ticket_id = ${supportTickets}.id and not c.is_internal
+              order by c.created_at desc limit 1
+            )`,
+          })
           .from(supportTickets)
           .where(where)
           .orderBy(desc(supportTickets.updatedAt))

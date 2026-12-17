@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { Link, useLocation } from 'wouter';
 import { toast } from 'sonner';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { Mail, Sparkles, User } from 'lucide-react';
+import { Mail, Sparkles, User } from '../components/icons';
 import { useTRPC } from '../lib/trpc';
 import { captureBetaCode } from '../beta/beta-code';
 import { supabase } from '../lib/supabase';

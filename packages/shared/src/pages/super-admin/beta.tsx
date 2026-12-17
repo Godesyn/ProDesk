@@ -26,7 +26,7 @@ import {
   Plus,
   Sparkles,
   UserPlus,
-} from 'lucide-react';
+} from '../../components/icons';
 import { useTRPC } from '../../lib/trpc';
 import { cn, formatPrice } from '../../lib/utils';
 import { toastError } from '../../lib/errors';

@@ -8,6 +8,12 @@
 @plugin '@tailwindcss/typography';
 @plugin 'tailwindcss-animate';
 
+/* The main buttons of the shared ProDesk screens: black here, each app's own colour there. */
+:root {
+  --app: #121414;
+  --app-dark: #2b2f2f;
+}
+
 /*
  * Dashboard-specific design overrides.
  * Tailwind v4 merges `@theme` blocks and the LAST declaration of a token wins,

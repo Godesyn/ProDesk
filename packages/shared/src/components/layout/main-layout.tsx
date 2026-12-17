@@ -1,7 +1,7 @@
 import { useEffect, useState, Suspense, type ReactNode } from 'react';
 import { Link, useLocation } from 'wouter';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { LogOut, User as UserIcon, Menu, CheckCircle2 } from 'lucide-react';
+import { LogOut, User as UserIcon, Menu, CheckCircle2 } from '../icons';
 import { useTRPC } from '../../lib/trpc';
 import { cn } from '../../lib/utils';
 import { useCurrentUser, signOut } from '../../auth/auth-context';

@@ -1,7 +1,7 @@
 /* Prodesk Suite — UI primitives shared across the shell (ported from ui.jsx). */
 
 import { useState, useEffect } from 'react';
-import type { CSSProperties, ReactNode, KeyboardEvent } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import { Icon } from './icons';
 
 /* ---- responsive hook ---- */
@@ -164,96 +164,6 @@ export function Button({
   );
 }
 
-/* ---- text field ---- */
-export function Field({
-  label,
-  value,
-  onChange,
-  placeholder,
-  hint,
-  autoFocus,
-  leftIcon,
-  onKeyDown,
-  type = 'text',
-  id,
-}: {
-  label?: string;
-  value: string;
-  onChange: (v: string) => void;
-  placeholder?: string;
-  hint?: string;
-  autoFocus?: boolean;
-  leftIcon?: string;
-  onKeyDown?: (e: KeyboardEvent<HTMLInputElement>) => void;
-  type?: string;
-  id?: string;
-}) {
-  const [focus, setFocus] = useState(false);
-  return (
-    <label htmlFor={id} style={{ display: 'block' }}>
-      {label && (
-        <div
-          style={{
-            fontSize: 13,
-            fontWeight: 500,
-            marginBottom: 6,
-            color: 'var(--ink)',
-          }}
-        >
-          {label}
-        </div>
-      )}
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 8,
-          background: 'var(--white)',
-          border: `1px solid ${focus ? 'var(--ink)' : 'var(--rule)'}`,
-          borderRadius: 'var(--r-2)',
-          padding: '0 12px',
-          height: 40,
-          transition: 'border-color var(--dur) var(--ease)',
-        }}
-      >
-        {leftIcon && (
-          <Icon
-            name={leftIcon}
-            size={16}
-            style={{ color: 'var(--ink-3)', flexShrink: 0 }}
-          />
-        )}
-        <input
-          id={id}
-          type={type}
-          value={value}
-          placeholder={placeholder}
-          autoFocus={autoFocus}
-          onChange={(e) => onChange(e.target.value)}
-          onKeyDown={onKeyDown}
-          onFocus={() => setFocus(true)}
-          onBlur={() => setFocus(false)}
-          style={{
-            border: 'none',
-            outline: 'none',
-            background: 'transparent',
-            width: '100%',
-            fontFamily: 'var(--font)',
-            fontSize: 14,
-            color: 'var(--ink)',
-            height: '100%',
-          }}
-        />
-      </div>
-      {hint && (
-        <div style={{ fontSize: 12, color: 'var(--ink-3)', marginTop: 6 }}>
-          {hint}
-        </div>
-      )}
-    </label>
-  );
-}
-
 /* ---- brand mark (monogram square, monochrome) ---- */
 export function BrandMark({
   mono,
@@ -309,99 +219,6 @@ export function BrandMark({
   );
 }
 
-/* Circular profile avatar — renders the photo when set, falling back to initials
-   on a dark fill (and on image load error). Used for the account/vendor chrome. */
-export function Avatar({
-  src,
-  initials,
-  size = 36,
-  fontSize,
-  ring,
-}: {
-  src?: string;
-  initials: string;
-  size?: number;
-  fontSize?: number;
-  ring?: string;
-}) {
-  const [failed, setFailed] = useState(false);
-  const box: CSSProperties = {
-    width: size,
-    height: size,
-    borderRadius: '50%',
-    flexShrink: 0,
-    ...(ring ? { boxShadow: `0 0 0 2px ${ring}` } : {}),
-  };
-  if (src && !failed) {
-    return (
-      <img
-        src={src}
-        alt=""
-        loading="eager"
-        onError={() => setFailed(true)}
-        style={{ ...box, objectFit: 'cover', display: 'block' }}
-      />
-    );
-  }
-  return (
-    <span
-      style={{
-        ...box,
-        background: 'var(--ink)',
-        color: 'var(--paper)',
-        display: 'inline-flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        fontWeight: 700,
-        fontSize: fontSize ?? Math.round(size * 0.36),
-      }}
-    >
-      {initials}
-    </span>
-  );
-}
-
-/* ---- empty state ---- */
-export function EmptyState({
-  text,
-  ctaLabel,
-  onCta,
-}: {
-  text: string;
-  ctaLabel?: string;
-  onCta?: () => void;
-}) {
-  return (
-    <div
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'center',
-        textAlign: 'center',
-        padding: '64px 24px',
-        gap: 16,
-      }}
-    >
-      <p
-        style={{
-          margin: 0,
-          color: 'var(--ink-2)',
-          fontSize: 14,
-          maxWidth: 360,
-        }}
-      >
-        {text}
-      </p>
-      {ctaLabel && (
-        <Button variant="primary" size="sm" onClick={onCta}>
-          {ctaLabel}
-        </Button>
-      )}
-    </div>
-  );
-}
-
 /* ---- modal / drawer scaffolding ---- */
 export function Scrim({
   onClick,
@@ -444,57 +261,6 @@ export function Scrim({
     >
       {children}
     </div>
-  );
-}
-
-/* ---- confirmation modal ---- */
-export function ConfirmModal({
-  title,
-  body,
-  confirmLabel = 'Confirm',
-  cancelLabel = 'Cancel',
-  danger = false,
-  onConfirm,
-  onCancel,
-}: {
-  title: string;
-  body: string;
-  confirmLabel?: string;
-  cancelLabel?: string;
-  danger?: boolean;
-  onConfirm: () => void;
-  onCancel: () => void;
-}) {
-  return (
-    <Scrim onClick={onCancel}>
-      <div
-        role="dialog"
-        aria-modal="true"
-        style={{
-          width: 'min(420px, calc(100vw - 32px))',
-          background: 'var(--white)',
-          borderRadius: 'var(--r-3)',
-          boxShadow: 'var(--shadow-drawer)',
-          padding: 24,
-          animation: 'pd-rise var(--dur) var(--ease)',
-        }}
-      >
-        <h2 style={{ margin: '0 0 8px', fontSize: 20, fontWeight: 700 }}>
-          {title}
-        </h2>
-        <p style={{ margin: '0 0 20px', color: 'var(--ink-2)', fontSize: 14 }}>
-          {body}
-        </p>
-        <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-          <Button variant="secondary" onClick={onCancel}>
-            {cancelLabel}
-          </Button>
-          <Button variant={danger ? 'danger' : 'primary'} onClick={onConfirm}>
-            {confirmLabel}
-          </Button>
-        </div>
-      </div>
-    </Scrim>
   );
 }
 

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useLocation } from 'wouter';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { ChevronDown, ChevronUp } from 'lucide-react';
+import { ChevronDown, ChevronUp } from '../../../components/icons';
 import { useTRPC } from '../../../lib/trpc';
 import { getErrorMessage, toastError } from '../../../lib/errors';
 import { cn } from '../../../lib/utils';

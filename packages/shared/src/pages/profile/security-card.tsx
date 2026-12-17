@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
-import { KeyRound } from 'lucide-react';
+import { KeyRound } from '../../components/icons';
 import { toast } from 'sonner';
 import { supabase } from '../../lib/supabase';
 import { useTRPC } from '../../lib/trpc';

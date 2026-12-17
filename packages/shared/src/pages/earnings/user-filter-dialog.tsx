@@ -1,4 +1,4 @@
-import { Users, User, Check } from 'lucide-react';
+import { Users, User, Check } from '../../components/icons';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '../../components/ui/dialog';
 import { Avatar, AvatarImage, AvatarFallback } from '../../components/ui/avatar';
 import { initialsOf } from '../../lib/utils';

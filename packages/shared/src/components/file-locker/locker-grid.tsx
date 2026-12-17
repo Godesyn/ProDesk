@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { ChevronRight, Move, Trash2, FileBox, Globe } from 'lucide-react';
+import { ChevronRight, Move, Trash2, FileBox, Globe } from '../icons';
 import { formatDate } from '../../lib/utils';
 import { Card } from '../ui/card';
 import { Button } from '../ui/button';

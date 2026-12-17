@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { useRoute, useLocation, useSearch, Link } from 'wouter';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { CheckCircle2, XCircle, Loader2 } from 'lucide-react';
+import { CheckCircle2, XCircle, Loader2 } from '../components/icons';
 import { toastError } from '../lib/errors';
 import { useTRPC } from '../lib/trpc';
 import { useActiveContext } from '../hooks/use-active-context';

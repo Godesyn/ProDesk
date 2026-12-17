@@ -27,7 +27,6 @@ import { Icon } from './icons';
 import { Button, pushToast } from './ui';
 import { FndHeader, FndModal, FndInput } from './fnd-shared';
 import { APPS, type Brand, type SuiteApp } from './data';
-import { isAppLive } from './flags';
 
 /* Palette token order stored positionally in brands.colors. */
 const PALETTE_TOKENS = [
@@ -302,13 +301,12 @@ export function BrandKitTool({
     brandTagline: tagline || DEFAULT_SIGNATURE.brandTagline,
     disclaimer: kit?.disclaimer || '',
   };
-  // Both open in the dashboard's app modal (SuiteApp.openApp).
+  // Both open in a window over this page (desk/desk.tsx).
   const openById = (id: string) => {
     const a = APPS.find((x) => x.id === id);
     if (a) onOpenApp(a);
   };
   const openSignatures = () => openById('signatures');
-  const logoStudioLive = isAppLive('logo');
   const openLogoStudio = () => openById('logo');
 
   const loading = brandQ.isLoading || kitQ.isLoading;
@@ -481,8 +479,8 @@ export function BrandKitTool({
           <BkChapter
             n="01"
             title="Logos"
-            action={logoStudioLive ? 'Studio' : undefined}
-            onAction={logoStudioLive ? openLogoStudio : undefined}
+            action="Studio"
+            onAction={openLogoStudio}
           >
             <div className="pd-bk-logo-grid">
               {LOGO_SLOTS.map(({ slot, label }, i) => {

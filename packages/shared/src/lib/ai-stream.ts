@@ -19,7 +19,7 @@ export interface AiPendingAction {
     | 'create_link_campaign' | 'update_link_campaign'
     | 'add_campaign_window' | 'remove_campaign_window'
     | 'update_short_link' | 'update_qr_style' | 'save_embed_style' | 'save_embed_collection'
-    | 'add_signature_members' | 'update_signature_member' | 'update_signature_settings' | 'create_signature_campaign'
+    | 'add_signature_members' | 'update_signature_member' | 'update_signature_settings' | 'create_signature_campaign' | 'apply_signature_design' | 'send_signature_steps'
     | 'create_support_ticket' | 'create_brand'
     // Chat (the messenger). Executed here, as the signed-in person, through the
     // ordinary chat procedures — the assistant writes nothing server-side. See
@@ -91,6 +91,8 @@ export async function streamAiChat(
     /** Host surface the chat is embedded in (e.g. 'strategy'). Gates server-side
      *  extras like continuation suggestions. */
     surface?: string;
+    /** The app page open beside the chat, e.g. "sigkitt /team". Told to the model for this turn only. */
+    place?: string;
     signal?: AbortSignal;
   },
   handlers: AiStreamHandlers,
@@ -106,6 +108,7 @@ export async function streamAiChat(
         'content-type': 'application/json',
         'x-prodesk-client': PRODESK_CLIENT,
         ...(params.surface ? { 'x-prodesk-surface': params.surface } : {}),
+        ...(params.place ? { 'x-prodesk-place': params.place } : {}),
         ...(token ? { authorization: `Bearer ${token}` } : {}),
       },
       body: JSON.stringify({

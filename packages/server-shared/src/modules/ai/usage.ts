@@ -39,6 +39,7 @@ export type AiUsageSource =
   | 'logo_system' // Logo Studio: derive palette + type system from a chosen mark
   | 'logo_inspector' // Logo Studio: plain-language instruction → inspector settings
   | 'logo_uniqueness' // Logo Studio: distinctiveness/uniqueness scoring
+  | 'signature_design' // SigKitt: a short brief → three signature designs
   | 'outreach_classify' // Outreach: classify an inbound cold-email reply
   | 'outreach_draft' // Outreach: draft a response for human approval
   | 'outreach_personalise'; // Outreach: extract one concrete detail from a prospect's site

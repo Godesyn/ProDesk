@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useLocation } from 'wouter';
-import { Receipt } from 'lucide-react';
+import { Receipt } from '../components/icons';
 import { useTRPC } from '../lib/trpc';
 import { useActiveContext } from '../hooks/use-active-context';
 import { formatCurrency, formatDate } from '../lib/utils';

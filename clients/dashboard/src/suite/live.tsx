@@ -10,6 +10,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTRPC } from '@shared/lib/trpc';
 import { useCurrentUser } from '@shared/auth/auth-context';
+import { initialsOf } from '@shared/components/prodesk/ui';
 import type { RouterOutputs } from '@server/trpc/router';
 import type { Brand, Vendor } from './data';
 
@@ -35,23 +36,12 @@ function colourFor(id: string, set?: string[] | null): string {
   return FALLBACK_COLOURS[h % FALLBACK_COLOURS.length];
 }
 
-export function initials(name: string): string {
-  return (
-    name
-      .split(/\s+/)
-      .filter(Boolean)
-      .slice(0, 2)
-      .map((w) => w[0]?.toUpperCase() ?? '')
-      .join('') || '?'
-  );
-}
-
 export function mapBrandRow(row: BrandRow): Brand {
   const name = row.businessName || 'Untitled brand';
   return {
     id: row.id,
     name,
-    mono: initials(name),
+    mono: initialsOf(name),
     shape: 'rich',
     type: row.industry || 'Brand',
     colour: colourFor(row.id, row.colors as string[] | null | undefined),
@@ -69,7 +59,7 @@ export function vendorFromUser(user: UserMe | null | undefined): Vendor {
     'You';
   return {
     name,
-    initials: initials(name),
+    initials: initialsOf(name),
     email: user?.email || '',
     plan: 'Brand account',
     team: 0,
@@ -85,8 +75,7 @@ export interface SuiteContext {
   activeBrandId: string | null;
   loading: boolean;
   hasNoBrand: boolean;
-  setActiveBrand: (id: string) => void;
-  createBrand: (name: string, type: string) => void;
+  setActiveBrand: (id: string) => Promise<void>;
 }
 
 export function useSuiteContext(): SuiteContext {
@@ -122,31 +111,10 @@ export function useSuiteContext(): SuiteContext {
   // Switching context changes role-scoped data everywhere, so we invalidate broadly
   // (matching the prodesk ContextSelector).
   const switchCtx = useMutation(trpc.auth.switchContext.mutationOptions());
-  const createBrandM = useMutation(trpc.brands.create.mutationOptions());
 
-  const setActiveBrand = (id: string) => {
-    switchCtx.mutate(
-      { type: 'brand', entityId: id },
-      { onSuccess: () => qc.invalidateQueries() },
-    );
-  };
-
-  // Note: brands.create only takes businessName here; the optional "what it does"
-  // text from the dialog isn't a create field, so it's ignored (set later in Brand kit).
-  const createBrand = (name: string, _type: string) => {
-    void _type;
-    createBrandM.mutate(
-      { businessName: name },
-      {
-        onSuccess: async (created: { id: string }) => {
-          await qc.invalidateQueries({ queryKey: trpc.brands.mine.queryKey() });
-          switchCtx.mutate(
-            { type: 'brand', entityId: created.id },
-            { onSuccess: () => qc.invalidateQueries() },
-          );
-        },
-      },
-    );
+  const setActiveBrand = async (id: string) => {
+    await switchCtx.mutateAsync({ type: 'brand', entityId: id });
+    await qc.invalidateQueries();
   };
 
   // The dashboard is brand-only, but the user may arrive with an AGENCY context
@@ -188,6 +156,5 @@ export function useSuiteContext(): SuiteContext {
     loading,
     hasNoBrand: !loading && brands.length === 0,
     setActiveBrand,
-    createBrand,
   };
 }

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Filter, FilterX, Zap } from 'lucide-react';
+import { Filter, FilterX, Zap } from '../components/icons';
 import { useTRPC } from '../lib/trpc';
 import { useActiveContext } from '../hooks/use-active-context';
 import { PageHeader } from '../components/layout/page-header';
