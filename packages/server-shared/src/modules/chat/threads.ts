@@ -134,7 +134,7 @@ export async function ensureBrandAiThread(brandId: string, db: Db = defaultDb): 
   await addMembers(thread.id, members.map((userId) => ({ userId, role: 'brand' })), db);
   await postSystemMessage(
     thread.id,
-    `Hi! I'm your AI assistant for ${brand.businessName}. Ask me about your projects, proposals, connected agencies, documents, or the marketplace.`,
+    `Hi! I'm the Strategist for ${brand.businessName}. Ask me about your QR codes and links, your team's email signatures, or what to do next.`,
     db,
     brand.ownerId,
   );

@@ -13,8 +13,8 @@ export interface EmailBrand {
 }
 
 const APPS = {
-  addey: { name: 'Addey', initial: 'A', colour: '#2bbcf4', width: 680, emailSettings: '/settings/notifications' },
-  sigkitt: { name: 'SigKitt', initial: 'S', colour: '#8952cd', width: 600, emailSettings: '/settings' },
+  addey: { name: 'Addey', initial: 'A', colour: '#2ebcf4', width: 680, emailSettings: '/settings/notifications' },
+  sigkitt: { name: 'SigKitt', initial: 'S', colour: '#8855cf', width: 600, emailSettings: '/settings' },
 };
 
 /** A page of one of the apps, opened inside ProDesk. */

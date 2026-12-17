@@ -185,6 +185,8 @@ function TopCodes({ stats }: { stats: Data }) {
   );
 }
 
+const SOURCE_NAMES: Record<string, string> = { qr: 'QR scan', link: 'Link click' };
+
 /** Everything on the page as one spreadsheet. */
 function exportFile(s: Data): File {
   const split = (title: string, rows: { key: string; n: number }[], name = (key: string) => key) => [
@@ -203,7 +205,7 @@ function exportFile(s: Data): File {
     ...split('System', s.byOs),
     ...split('Browser', s.byBrowser),
     ...split('Came from', s.byReferrer),
-    ...split('Scanned or clicked', s.bySource),
+    ...split('Scanned or clicked', s.bySource, (key) => SOURCE_NAMES[key] ?? key),
     null,
     ['All time', 'Clicks', 'Codes'],
     ['', s.totalClicks, s.totalLinks],
