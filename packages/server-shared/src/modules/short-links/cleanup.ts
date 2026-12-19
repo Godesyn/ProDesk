@@ -5,7 +5,7 @@
  * off it is deleted. A code that was NEVER live is a draft and is kept for as long
  * as the brand wants it. See code-state.ts.
  */
-import { and, eq, isNotNull, lte, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, sql } from 'drizzle-orm';
 import type { DB } from '../../db/index.js';
 import { shortLinks } from '../../db/schema.js';
 import { addRecord } from '../desk/records.js';
@@ -21,8 +21,9 @@ const parkedFor = (days: number) =>
   and(
     eq(shortLinks.isActive, false),
     isNotNull(shortLinks.firstLiveAt),
-    // `disabled_at` is null on rows older than that column.
-    lte(sql`coalesce(${shortLinks.disabledAt}, ${shortLinks.createdAt})`, new Date(Date.now() - days * DAY_MS)),
+    // `disabled_at` is null on rows older than that column. The driver takes a Date
+    // only next to a plain column, so beside coalesce() it goes as text.
+    sql`coalesce(${shortLinks.disabledAt}, ${shortLinks.createdAt}) <= ${new Date(Date.now() - days * DAY_MS).toISOString()}::timestamp`,
   );
 
 /** Deletes codes parked for 30 days or more. */

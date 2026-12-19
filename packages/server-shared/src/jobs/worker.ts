@@ -45,6 +45,7 @@ import {
 import { sendEmail, getUnsubscribeUrl } from '../modules/email/mailer.js';
 import { sendTeamInvite } from '../modules/email/team-invite.js';
 import { templates } from '../modules/email/templates.js';
+import { customerName } from '../modules/feature-subscriptions/feature-keys.js';
 import {
   agencyBranding,
   PRODESK_BRANDING,
@@ -797,7 +798,7 @@ const emailWorker = new Worker(
             .select({
               userId: featureSubscriptions.userId,
               currentPeriodEnd: featureSubscriptions.currentPeriodEnd,
-              productName: featureSubscriptionProducts.name,
+              product: { featureKey: featureSubscriptionProducts.featureKey, name: featureSubscriptionProducts.name },
             })
             .from(featureSubscriptions)
             .innerJoin(
@@ -816,7 +817,7 @@ const emailWorker = new Worker(
             .limit(1)
         )[0];
         if (!owner?.email) return;
-        const productName = sub.productName ?? 'your subscription';
+        const productName = customerName(sub.product);
         const ownerName = owner.firstName ?? undefined;
         const unsubscribeUrl = getUnsubscribeUrl('cancel_subscription', owner.email);
         const tpl =

@@ -21,7 +21,7 @@ export function BillingPage() {
   const { brand, overview, price, free, timeZone } = useSigkitt();
   const { afterBillingChange } = useSigkittInvalidate();
   const openCrossApp = useCrossAppOpen();
-  const plan = useAppPlan(brand.id, 'signatures');
+  const plan = useAppPlan(brand.id, 'email_signatures');
   const { sub } = plan;
   const invoices = useQuery(trpc.signatures.invoices.queryOptions({ brandId: brand.id }));
   const seats = useQuery(trpc.sigkitt.seats.queryOptions({ brandId: brand.id }));

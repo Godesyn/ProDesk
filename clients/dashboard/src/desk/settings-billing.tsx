@@ -33,7 +33,10 @@ export function BillingTab({ brand, home, onDiscover }: { brand: Brand; home: De
 
   const rate = (app: DeskApp) => {
     const price = prices?.[ABOUT[app].price];
-    return price ? `${formatPrice(price.amount, price.currency)} per ${ABOUT[app].unit} a month` : PRODESK_APPS[app].kind;
+    if (!price) return PRODESK_APPS[app].kind;
+    const each = `${formatPrice(price.amount, price.currency)} per ${ABOUT[app].unit}`;
+    const campaign = app === 'addey' ? prices?.addeyLiveCampaign : null;
+    return `${each}${campaign ? ` & ${formatPrice(campaign.amount, campaign.currency)} per live campaign` : ''} a month`;
   };
 
   return (

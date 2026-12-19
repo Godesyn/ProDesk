@@ -179,7 +179,7 @@ function SaveCurrent({ version }: { version: Version }) {
         if (name.trim()) save.mutate({ brandId: brand.id, name: name.trim(), content: version.content });
       }}
     >
-      <Text label="Keep a copy of your live signature" className="flex-1" maxLength={80} value={name} placeholder="Name this version…" onChange={(e) => setName(e.target.value)} />
+      <Text label="Keep a copy of your live signature" className="min-w-0 flex-1" maxLength={80} value={name} placeholder="Name this version…" onChange={(e) => setName(e.target.value)} />
       <Btn type="submit" look="outline" className="h-11 md:h-10" disabled={!name.trim() || save.isPending}>
         Save current
       </Btn>

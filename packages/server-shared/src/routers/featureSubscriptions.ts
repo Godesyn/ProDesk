@@ -29,7 +29,7 @@ import {
   SubscribeError,
   subscribeToPrice,
 } from '../modules/feature-subscriptions/subscribe.js';
-import { KNOWN_FEATURES } from '../modules/feature-subscriptions/feature-keys.js';
+import { KNOWN_FEATURES, customerName } from '../modules/feature-subscriptions/feature-keys.js';
 import { listOwnerFeatureSubscriptions, productFeatureKeys } from '../modules/feature-subscriptions/queries.js';
 import { stripe } from '../modules/stripe/client.js';
 import { enqueueEmail } from '../lib/notify.js';
@@ -205,7 +205,7 @@ export const featureSubscriptionsRouter = router({
       const subscriptions = rows.map((s) => ({
         id: s.id,
         productId: s.productId,
-        productName: s.productName,
+        productName: customerName({ featureKey: s.productFeatureKey, name: s.productName }),
         featureKeys: productFeatureKeys({
           featureKey: s.productFeatureKey,
           featureKeys: s.productFeatureKeys,

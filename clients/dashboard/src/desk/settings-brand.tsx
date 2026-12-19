@@ -93,6 +93,15 @@ function ProfileForm({ brand, row }: { brand: Brand; row: Row }) {
     }
   };
 
+  const removeLogo = async () => {
+    try {
+      await saveLogo.mutateAsync({ brandId: brand.id, logoUrls: [] });
+      await refresh();
+    } catch (e) {
+      toastError(e);
+    }
+  };
+
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return setProblem('Your brand needs a name.');
@@ -105,9 +114,16 @@ function ProfileForm({ brand, row }: { brand: Brand; row: Row }) {
         <BrandTile brand={brand} className="h-14 w-14 rounded-[10px] text-[17px]" />
         {mayEdit && (
           <div>
-            <Btn look="outline" disabled={uploading} onClick={() => file.current?.click()}>
-              {uploading ? 'Uploading…' : brand.logo ? 'Change logo' : 'Add a logo'}
-            </Btn>
+            <div className="flex gap-2">
+              <Btn look="outline" disabled={uploading} onClick={() => file.current?.click()}>
+                {uploading ? 'Uploading…' : brand.logo ? 'Change logo' : 'Add a logo'}
+              </Btn>
+              {brand.logo && (
+                <Btn look="outline" disabled={uploading || saveLogo.isPending} onClick={() => void removeLogo()}>
+                  Remove
+                </Btn>
+              )}
+            </div>
             <p className="mt-1 text-[11.5px] text-[#6c7272]">PNG, JPG, WebP or SVG, up to {LOGO_MAX_MB} MB</p>
             <input
               ref={file}

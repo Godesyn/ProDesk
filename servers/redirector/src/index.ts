@@ -266,21 +266,25 @@ app.get('/:slug', async (req, res) => {
         }
       }
 
-      // Fire and forget click count increment (denormalized fast counter).
-      db.update(shortLinks)
-        .set({ clickCount: sql`${shortLinks.clickCount} + 1` })
-        .where(eq(shortLinks.id, link.id))
-        .execute()
-        .catch((err: any) =>
-          console.error('Failed to increment click count for slug', slug, err),
-        );
+      const { isBot, ipHash } = captureSignals(req);
+
+      // Fire and forget click count increment (denormalized fast counter). People
+      // only, like every other number: it also decides the click-milestone emails.
+      if (!isBot) {
+        db.update(shortLinks)
+          .set({ clickCount: sql`${shortLinks.clickCount} + 1` })
+          .where(eq(shortLinks.id, link.id))
+          .execute()
+          .catch((err: any) =>
+            console.error('Failed to increment click count for slug', slug, err),
+          );
+      }
 
       // Fire and forget analytics event (device/referrer/country/time-series).
       // Country comes from the edge proxy header when present (Cloudflare /
       // Vercel / generic); absent on plain Railway → local GeoIP lookup fallback.
       // A `?qr=1` marker (set on QR-encoded URLs) distinguishes scans from clicks.
       const source = req.query.qr === '1' ? 'qr' : 'link';
-      const { isBot, ipHash } = captureSignals(req);
       getCountry(req)
         .then((country) =>
           recordLinkEvent(db, {

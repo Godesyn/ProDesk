@@ -69,7 +69,8 @@ export const usersRouter = router({
       z.object({
         firstName: z.string().optional(),
         lastName: z.string().optional(),
-        profileUrl: z.string().url().optional(),
+        /** null takes the photo off. */
+        profileUrl: z.string().url().nullish(),
         uiPreferences: z.record(z.string(), z.unknown()).optional(),
       }),
     )

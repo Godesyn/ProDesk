@@ -1,3 +1,4 @@
+import { plural } from '@shared/lib/desk-format';
 import { formatNumber } from '@shared/lib/utils';
 import { Stat } from '@shared/components/prodesk/page';
 import type { Count, Splits } from '@shared/components/prodesk/stats';
@@ -32,7 +33,7 @@ export function StatRow({ stats, withBots, children }: { stats: ClickStats; with
       <Stat
         label="Unique visitors"
         value={formatNumber(stats.uniqueVisitors)}
-        note={people ? people.text : withBots ? 'Bots included' : stats.botCount ? `${formatNumber(stats.botCount)} bots left out` : 'Bots left out'}
+        note={people ? people.text : withBots ? 'Bots included' : stats.botCount ? `${plural(stats.botCount, 'bot')} left out` : 'Bots left out'}
         up={people?.up}
       />
       {children}

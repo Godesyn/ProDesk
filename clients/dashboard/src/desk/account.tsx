@@ -140,6 +140,16 @@ function Profile({ me }: { me: Vendor }) {
     }
   };
 
+  const removePhoto = async () => {
+    try {
+      await update.mutateAsync({ profileUrl: null });
+      await refresh();
+      toast.success('Photo removed');
+    } catch (e) {
+      toastError(e);
+    }
+  };
+
   const save = async (e: FormEvent) => {
     e.preventDefault();
     try {
@@ -153,9 +163,9 @@ function Profile({ me }: { me: Vendor }) {
 
   return (
     <form onSubmit={(e) => void save(e)} className={cn(CARD, 'p-4 md:p-5')}>
-      <div className="flex items-center gap-3.5">
+      <div className="flex flex-wrap items-center gap-3.5">
         <Face src={me.profileUrl} initials={me.initials} className="h-14 w-14 text-[17px]" />
-        <div className="min-w-0 flex-1">
+        <div className="min-w-[140px] flex-1">
           <p className="truncate text-[15px] font-semibold">{me.name}</p>
           <p className="truncate text-[12px] text-[#6c7272]">
             {owned > 0 ? `Owner of ${owned} ${owned === 1 ? 'brand' : 'brands'}` : me.email}
@@ -164,6 +174,11 @@ function Profile({ me }: { me: Vendor }) {
         <Btn look="outline" disabled={uploading} onClick={() => file.current?.click()}>
           {uploading ? 'Uploading…' : me.profileUrl ? 'Change photo' : 'Add photo'}
         </Btn>
+        {me.profileUrl && (
+          <Btn look="outline" disabled={uploading || update.isPending} onClick={() => void removePhoto()}>
+            Remove
+          </Btn>
+        )}
         <input
           ref={file}
           type="file"

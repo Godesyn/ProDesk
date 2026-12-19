@@ -39,7 +39,7 @@ import {
   createFeatureCheckoutSession,
   createFeatureSubscriptionOnFile,
 } from './stripe.js';
-import { recordFeatureSubscription } from './webhook.js';
+import { recordFeatureSubscription, switchOnPaidLink, switchOnPaidSeat } from './webhook.js';
 
 type Db = typeof defaultDb;
 
@@ -265,8 +265,13 @@ export async function subscribeToPrice(
   if (productGrants(product, FEATURE_KEYS.REVIEWS)) {
     await settleReviewsReferralOnActivation(db, opts.ownerId);
   }
-  if (opts.pendingEnableBrandId && productGrants(product, FEATURE_KEYS.EMAIL_SIGNATURES)) {
-    await activateWaitingSeats(db, opts.pendingEnableBrandId);
+  // What the live path switches on from the webhook: the code or seats being paid for.
+  if (opts.pendingEnableLinkId && productGrants(product, FEATURE_KEYS.URL_SHORTENER)) {
+    await switchOnPaidLink(db, opts.pendingEnableLinkId, opts.brandId);
+  }
+  if (productGrants(product, FEATURE_KEYS.EMAIL_SIGNATURES)) {
+    if (opts.pendingEnableMemberId) await switchOnPaidSeat(db, opts.pendingEnableMemberId);
+    if (opts.pendingEnableBrandId) await activateWaitingSeats(db, opts.pendingEnableBrandId);
   }
   return { url: null, status: 'activated_dev' };
 }

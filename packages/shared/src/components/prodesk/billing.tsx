@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, CreditCard, Download, ExternalLink, ReceiptText } from '../icons';
 import { toast } from 'sonner';
 import type { DeskApp } from '@server/modules/desk/apps';
+import type { FeatureKey } from '@server/modules/feature-subscriptions/feature-keys';
 import type { RouterOutputs } from '@server/trpc/router';
 import { dayMonth } from '../../lib/desk-format';
 import { IS_EMBEDDED } from '../../lib/embed';
@@ -180,7 +181,7 @@ export function CardBox({ brandId, without }: { brandId: string; without: string
 }
 
 /** This app's subscription, the one that counts if there have been several. */
-export function useAppPlan(brandId: string, featureKey: string) {
+export function useAppPlan(brandId: string, featureKey: FeatureKey) {
   const trpc = useTRPC();
   const { data: held } = useQuery(trpc.featureSubscriptions.myForBrand.queryOptions({ brandId }));
   const subs = held?.subscriptions.filter((s) => s.featureKeys.includes(featureKey));

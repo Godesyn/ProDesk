@@ -50,6 +50,10 @@ export const FEATURE_KEYS = {
 
 export type FeatureKey = (typeof FEATURE_KEYS)[keyof typeof FEATURE_KEYS];
 
+/** What customers call the product: the app's own name, not the catalogue's. */
+export const customerName = (product: { featureKey: string; name: string }): string =>
+  ({ [FEATURE_KEYS.URL_SHORTENER]: 'Addey', [FEATURE_KEYS.EMAIL_SIGNATURES]: 'SigKitt' })[product.featureKey] ?? product.name;
+
 /**
  * The catalogue of known feature keys, surfaced to the super-admin product form
  * as a dropdown so a product is always tied to a real code gate (free-text keys

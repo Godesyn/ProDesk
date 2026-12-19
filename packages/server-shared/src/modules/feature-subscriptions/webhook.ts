@@ -25,6 +25,7 @@ import { activateWaitingSeats } from '../signatures/seats.js';
 import { settleReviewsReferralOnActivation } from '../reviews/referrals.js';
 import { enqueueEmail } from '../../lib/notify.js';
 
+type Db = typeof db;
 type Status = (typeof featureSubscriptions.$inferInsert)['status'];
 
 /** Map a Stripe subscription status to our enum. */
@@ -55,6 +56,34 @@ function periodEnd(sub: Stripe.Subscription): Date | null {
   };
   const secs = s.current_period_end ?? s.items?.data?.[0]?.current_period_end;
   return typeof secs === 'number' ? new Date(secs * 1000) : null;
+}
+
+/** Switches on the code a checkout was started for. */
+export async function switchOnPaidLink(db: Db, linkId: string, brandId: string): Promise<void> {
+  const [link] = await db
+    .select()
+    .from(shortLinks)
+    .where(and(eq(shortLinks.id, linkId), eq(shortLinks.brandId, brandId)))
+    .limit(1);
+  // No actor: the payment switched it on, so it is news to everyone.
+  if (link && !link.isActive) await switchLinkOn(db, link, null);
+}
+
+/** Switches on the seat a checkout was started for. */
+export async function switchOnPaidSeat(db: Db, memberId: string): Promise<void> {
+  const [member] = await db
+    .update(signatureMembers)
+    .set({ isActive: true })
+    // Stripe can deliver an event twice; only the first one switches it on.
+    .where(and(eq(signatureMembers.id, memberId), eq(signatureMembers.isActive, false)))
+    .returning({ brandId: signatureMembers.brandId, fullName: signatureMembers.fullName });
+  if (!member) return;
+  await addRecord(db, {
+    brandId: member.brandId,
+    app: 'sigkitt',
+    kind: 'person_added',
+    title: `${member.fullName} was added to SigKitt`,
+  });
 }
 
 /** True if a Stripe object carries our feature-subscription marker. */
@@ -174,18 +203,7 @@ export async function recordFeatureSubscription(sub: Stripe.Subscription): Promi
     (product.featureKey === FEATURE_KEYS.URL_SHORTENER ||
       (product.featureKeys ?? []).includes(FEATURE_KEYS.URL_SHORTENER));
   if (grantsUrlShortener && meta.pendingEnableLinkId && meta.brandId) {
-    const [link] = await db
-      .select()
-      .from(shortLinks)
-      .where(
-        and(
-          eq(shortLinks.id, meta.pendingEnableLinkId),
-          eq(shortLinks.brandId, meta.brandId),
-        ),
-      )
-      .limit(1);
-    // No actor: the payment switched it on, so it is news to everyone.
-    if (link && !link.isActive) await switchLinkOn(db, link, null);
+    await switchOnPaidLink(db, meta.pendingEnableLinkId, meta.brandId);
   }
 
   // Signatures: the checkout was started from adding a specific SEAT (member),
@@ -198,22 +216,7 @@ export async function recordFeatureSubscription(sub: Stripe.Subscription): Promi
     !!product &&
     (product.featureKey === FEATURE_KEYS.EMAIL_SIGNATURES ||
       (product.featureKeys ?? []).includes(FEATURE_KEYS.EMAIL_SIGNATURES));
-  if (grantsSignatures && meta.pendingEnableMemberId) {
-    const [member] = await db
-      .update(signatureMembers)
-      .set({ isActive: true })
-      // Stripe can deliver an event twice; only the first one switches it on.
-      .where(and(eq(signatureMembers.id, meta.pendingEnableMemberId), eq(signatureMembers.isActive, false)))
-      .returning({ brandId: signatureMembers.brandId, fullName: signatureMembers.fullName });
-    if (member) {
-      await addRecord(db, {
-        brandId: member.brandId,
-        app: 'sigkitt',
-        kind: 'person_added',
-        title: `${member.fullName} was added to SigKitt`,
-      });
-    }
-  }
+  if (grantsSignatures && meta.pendingEnableMemberId) await switchOnPaidSeat(db, meta.pendingEnableMemberId);
   if (grantsSignatures && meta.pendingEnableBrandId) await activateWaitingSeats(db, meta.pendingEnableBrandId);
 
   // Per-unit reconciliation is dispatched by FEATURE KEY — never the generic

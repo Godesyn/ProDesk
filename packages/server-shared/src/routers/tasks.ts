@@ -865,7 +865,7 @@ export const tasksRouter = router({
     const since = ctx.user.lastTasksViewedAt;
     const base = and(eq(tasks.assigneeId, ctx.user.id), eq(tasks.category, 'inbox'));
     const where = since
-      ? and(base, sql`coalesce(${tasks.updatedAt}, ${tasks.createdAt}) > ${since}`)
+      ? and(base, sql`coalesce(${tasks.updatedAt}, ${tasks.createdAt}) > ${since.toISOString()}::timestamptz`)
       : base;
     const [{ value }] = await ctx.db.select({ value: count() }).from(tasks).where(where);
     return value;

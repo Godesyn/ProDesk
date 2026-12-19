@@ -14,7 +14,7 @@ import { GrowthUpsellCard } from './growth-upsell-card';
 const intervalLabel = (i: 'week' | 'month') => (i === 'week' ? '/wk' : '/mo');
 
 /**
- * "Prodesk Subscriptions" — the Feature Subscriptions held by the brand's OWNER,
+ * "ProDesk subscriptions" — the Feature Subscriptions held by the brand's OWNER,
  * shown on the brand Subscriptions tab. Distinct from the marketplace recurring
  * services listed by BrandSubscriptionsView. Renders nothing when the owner has
  * none, so it doesn't clutter the page.
@@ -94,10 +94,10 @@ export function FeatureSubscriptionsSection({
       <div className="flex items-center gap-2">
         <Sparkles className="h-4 w-4 text-accent" />
         <h2 className="text-sm font-semibold text-ink-100">
-          Prodesk Subscriptions
+          ProDesk subscriptions
         </h2>
       </div>
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {subs.map((s) => {
           const cancelled = s.status === 'canceled';
           return (
@@ -145,6 +145,7 @@ export function FeatureSubscriptionsSection({
               <div className="flex items-end justify-between">
                 <div>
                   <p className="text-xl font-semibold tabular-nums text-ink-100">
+                    {s.perUnit && <span className="text-sm font-normal text-ink-40">From </span>}
                     {formatCurrency(s.amount)}
                     <span className="text-sm font-normal text-ink-40">
                       {' '}

@@ -41,7 +41,7 @@ export function AnalyticsPage() {
   const up = change(s.clicks, s.previous.clicks);
   const upUnique = change(s.uniqueVisitors, s.previous.unique);
   const left = s.people.total - s.people.installed;
-  const onBanners = s.byBanner.reduce((sum, b) => sum + b.clicks, 0);
+  const onBanners = s.byLink.find((l) => l.label === 'Banner')?.clicks ?? 0;
   return (
     <>
       <PageHead title="Analytics" sub={`Clicks from every signature in ${brand.name}.`}>
